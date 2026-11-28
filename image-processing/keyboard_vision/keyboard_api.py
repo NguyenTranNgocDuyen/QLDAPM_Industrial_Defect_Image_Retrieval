@@ -8,6 +8,7 @@ from io import BytesIO
 from PIL import Image, ImageOps
 from .config import CONFIG
 from .pipeline import ContourKeyboardLocalizer, ContourKeyDetector, cluster_rows, draw_grid_debug, geometry_defects, quality
+from .perspective import KeyboardPerspectiveError, detect_and_rectify, rectified_bbox_to_source
 ROOT=Path(os.environ.get('KEYBOARD_OUTPUT_DIR', Path(__file__).resolve().parents[1] / 'outputs' / 'keyboard-inspections'))
 def model_state():
     weights=os.environ.get('KEYBOARD_DEFECT_WEIGHTS')
@@ -38,17 +39,22 @@ def analyze(body):
     q=quality(image)
     if q['status']!='acceptable':
         cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=q['reasons'],elapsed=(time.perf_counter()-started)*1000)
-    roi, confidence, origin=ContourKeyboardLocalizer().localize(image)
-    if roi is None:
-        cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=['Không tìm đủ vùng bàn phím để kết luận.'],elapsed=(time.perf_counter()-started)*1000)
+    try:
+        perspective=detect_and_rectify(image)
+    except KeyboardPerspectiveError as exc:
+        cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=[str(exc)],elapsed=(time.perf_counter()-started)*1000)
+    roi, confidence, origin=perspective.image, perspective.score, (0,0)
     keys=ContourKeyDetector().detect(roi); rows=cluster_rows(keys)
     if len(keys)<8 or len(rows)<2:
         cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=['Không phát hiện đủ lưới phím đáng tin cậy.'],keyboard={'detected':True,'confidence':confidence,'layoutType':'unknown','rowsDetected':len(rows),'keysExpected':None,'keysDetected':len(keys),'referenceMode':'none','quality':q},elapsed=(time.perf_counter()-started)*1000)
-    defects=geometry_defects(rows, origin); annotated=image.copy()
+    defects=geometry_defects(rows, origin)
+    for defect in defects: defect['bbox']=rectified_bbox_to_source(defect['bbox'], perspective.inverse_matrix)
+    annotated=image.copy()
     for d in defects:
         b=d['bbox']
         cv2.rectangle(annotated,(b['x1'],b['y1']),(b['x2'],b['y2']),(0,0,255),2)
     cv2.imwrite(str(folder/'annotated.png'),annotated); cv2.imwrite(str(folder/'rectified.png'),roi); cv2.imwrite(str(folder/'key_grid_debug.png'),draw_grid_debug(roi,rows))
+    q['perspectiveScore']=round(perspective.score,2)
     keyboard={'detected':True,'confidence':round(confidence,2),'layoutType':'custom','rowsDetected':len(rows),'keysExpected':None,'keysDetected':len(keys),'referenceMode':'none','quality':q}
     return result(iid,image,'completed',keyboard=keyboard,defects=defects,assets={'annotatedImage':f'/api/keyboard-assets/{iid}/annotated.png','rectifiedKeyboardImage':f'/api/keyboard-assets/{iid}/rectified.png','keyGridDebugImage':f'/api/keyboard-assets/{iid}/key_grid_debug.png'},elapsed=(time.perf_counter()-started)*1000)
 def handler():

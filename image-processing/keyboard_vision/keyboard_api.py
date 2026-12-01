@@ -7,8 +7,8 @@ import cv2, numpy as np
 from io import BytesIO
 from PIL import Image, ImageOps
 from .config import CONFIG
-from .pipeline import ContourKeyboardLocalizer, ContourKeyDetector, cluster_rows, draw_grid_debug, geometry_defects, quality
-from .perspective import KeyboardPerspectiveError, detect_and_rectify, rectified_bbox_to_source
+from .pipeline import ContourKeyDetector, cluster_rows, draw_grid_debug, infer_geometry_defects, quality, validate_grid
+from .perspective import KeyboardPerspectiveError, detect_and_rectify, rectify_from_key_clusters, rectified_bbox_to_source
 ROOT=Path(os.environ.get('KEYBOARD_OUTPUT_DIR', Path(__file__).resolve().parents[1] / 'outputs' / 'keyboard-inspections'))
 def model_state():
     weights=os.environ.get('KEYBOARD_DEFECT_WEIGHTS')
@@ -39,15 +39,32 @@ def analyze(body):
     q=quality(image)
     if q['status']!='acceptable':
         cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=q['reasons'],elapsed=(time.perf_counter()-started)*1000)
+    detector=ContourKeyDetector()
+    def keyboard_evidence(candidate):
+        candidate_rows=cluster_rows(detector.detect(candidate))
+        valid, _, score=validate_grid(candidate_rows)
+        return score if valid else None
     try:
-        perspective=detect_and_rectify(image)
-    except KeyboardPerspectiveError as exc:
-        cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=[str(exc)],elapsed=(time.perf_counter()-started)*1000)
+        perspective=detect_and_rectify(image, evidence=keyboard_evidence)
+    except KeyboardPerspectiveError:
+        # A clean keyboard may have no closed outer contour.  Use only a
+        # connected cluster of already-filtered key-like regions as fallback.
+        source_keys=detector.detect(image)
+        median_size=float(np.median([max(key.w,key.h) for key in source_keys])) if source_keys else 0.0
+        fallback=CONFIG['roi_fallback']
+        dilation=int(np.clip(round(median_size * fallback['cluster_dilation_factor']),
+                              fallback['min_dilation_px'], fallback['max_dilation_px']))
+        try:
+            perspective=rectify_from_key_clusters(image, source_keys, evidence=keyboard_evidence,
+                                                   min_cluster_keys=fallback['min_cluster_keys'], dilation_px=dilation)
+        except KeyboardPerspectiveError as exc:
+            cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=[str(exc)],elapsed=(time.perf_counter()-started)*1000)
     roi, confidence, origin=perspective.image, perspective.score, (0,0)
-    keys=ContourKeyDetector().detect(roi); rows=cluster_rows(keys)
-    if len(keys)<8 or len(rows)<2:
-        cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=['Không phát hiện đủ lưới phím đáng tin cậy.'],keyboard={'detected':True,'confidence':confidence,'layoutType':'unknown','rowsDetected':len(rows),'keysExpected':None,'keysDetected':len(keys),'referenceMode':'none','quality':q},elapsed=(time.perf_counter()-started)*1000)
-    defects=geometry_defects(rows, origin)
+    keys=detector.detect(roi); rows=cluster_rows(keys)
+    grid_valid, grid_reasons, _=validate_grid(rows)
+    if not grid_valid:
+        cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=grid_reasons,keyboard={'detected':True,'confidence':confidence,'layoutType':'unknown','rowsDetected':len(rows),'keysExpected':None,'keysDetected':len(keys),'referenceMode':'none','quality':q},elapsed=(time.perf_counter()-started)*1000)
+    defects, _=infer_geometry_defects(rows, origin)
     for defect in defects: defect['bbox']=rectified_bbox_to_source(defect['bbox'], perspective.inverse_matrix)
     annotated=image.copy()
     for d in defects:

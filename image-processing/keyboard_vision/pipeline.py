@@ -186,7 +186,16 @@ def geometry_defects(rows, origin=(0, 0)):
                 left, right = row[index], row[index + 1]
                 similar_size = max(left.w, right.w) / max(1, min(left.w, right.w)) <= 1.25 and max(left.h, right.h) / max(1, min(left.h, right.h)) <= 1.25
                 if similar_size:
-                    pseudo = KeyCandidate(int(left.center[0] + median_gap * .25), left.y, int(median_gap * .5), left.h, 0, .65, left.row, index + 1)
+                    # A two-step centre gap represents one absent regular key.
+                    # Its centre is halfway between the neighbouring key centres;
+                    # using a fraction of the gap here shifts the box onto the
+                    # left key rather than the empty slot.
+                    width = round((left.w + right.w) / 2)
+                    height = round((left.h + right.h) / 2)
+                    center_x = (left.center[0] + right.center[0]) / 2
+                    center_y = (left.center[1] + right.center[1]) / 2
+                    pseudo = KeyCandidate(round(center_x - width / 2), round(center_y - height / 2),
+                                          width, height, 0, .65, left.row, index + 1)
                     defects.append(_defect('missing_key', pseudo, 'Khoảng trống tương đương một slot chuẩn trong hàng phím ổn định.', origin))
     return defects
 

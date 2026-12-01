@@ -120,3 +120,6 @@ def test_single_regular_slot_gap_is_reported_as_missing_key():
     found, gate_reasons=infer_geometry_defects(rows)
     assert valid and not reasons and not gate_reasons
     assert [defect['type'] for defect in found] == ['missing_key']
+    # The missing bbox must occupy the empty slot, not overlap its left neighbour.
+    assert found[0]['bbox']['x1'] == 120
+    assert found[0]['bbox']['x2'] == 150

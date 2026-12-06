@@ -1,6 +1,8 @@
 ﻿# Model card - Model 1: định vị bốn góc và nắn phối cảnh bàn phím
 
-Ngày: 2026-11-30 | Reviewer GT dev: thuy | Candidate: **last, staging only** | Trạng thái: **chưa có operating point đạt mục tiêu; chưa có test độc lập; production default không đổi**
+**Trạng thái cập nhật 2026-12-06:** checkpoint A+B+C `run_800` đã được promote làm runtime default theo quyết định của chủ dự án; profile `ab_run800_staging`, `imgsz=640`, OpenCV fallback tắt. Staging `val_b + dev_c` có 27 ảnh / 22 group, nhưng đây không phải đánh giá độc lập mù. Checkpoint hiện không được lưu trong Git do quy tắc ignore `*.pt`; môi trường chạy phải được cấp artifact đúng SHA-256 ghi ở mục 12.
+
+Các mục 1–9 bên dưới là snapshot nghiên cứu ngày 2026-11-30 và các cập nhật trước promote. Chúng giữ lại lịch sử ứng viên/đánh giá cũ; khi thông tin khác với mục 12, dùng mục 12 làm trạng thái runtime hiện tại. Holdout một lần trong mục 11 đánh giá candidate A+B trước đó, đã thất bại và đã tiêu thụ; không phải kết quả của checkpoint A+B+C.
 
 ## 1. Mục tiêu và phạm vi
 Nhận một ảnh có **đúng một bàn phím vật lý** nhìn đủ rõ, trả bốn góc ngoài của cụm phím (thứ tự TL → TR → BR → BL, tọa độ ảnh gốc) rồi nắn bằng homography. Nếu không đủ bằng chứng, trả `insufficient_evidence` và không nắn. Ảnh có nhiều bàn phím vật lý là ngoài phạm vi và phải abstain, kể cả khi một bàn phím có vẻ nổi bật; API hiện không có thao tác để người dùng chọn mục tiêu. Bàn phím bị che/cắt khiến góc không xác định cũng phải abstain. Nếu sau này cần hỗ trợ ảnh multi, phải bổ sung cách chọn mục tiêu tường minh và đánh giá riêng. Nhiều candidate model trong một ảnh không tự nó chứng minh có nhiều bàn phím vật lý: có thể là một bàn phím bị tách thành các mask rời; nếu không hợp nhất/định danh chắc chắn thì abstain. Không gồm: phát hiện phím, gom hàng, phát hiện lỗi, retrieval.

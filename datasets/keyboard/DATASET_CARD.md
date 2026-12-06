@@ -61,7 +61,7 @@ Hướng dẫn tái tạo dataset bbox YOLO: [REPRODUCE.md](REPRODUCE.md).
 ## Ảnh tự chụp (nhãn tứ giác)
 
 - `../../outputs/keyboard-training/trial-labels/gt.csv` là bản ghi pilot cũ (1 ảnh), không phải thống kê nhãn hiện tại của Model 1.
-- Manifest và dữ liệu tứ giác Model 1 được quản lý riêng tại `model1_group_split_20261201/`, `model1_capture_intake_20261201/`, `model1_dev_ablation_20261206/` và các thư mục capture liên quan. Xem [MODEL1_CARD.md](../../MODEL1_CARD.md) cùng manifest của từng tập để biết phạm vi, group và trạng thái review; không cộng các tập này với dataset bbox ở trên.
+- Manifest và dữ liệu tứ giác Model 1 được quản lý riêng tại `model1_group_split_20261201/`, `model1_capture_intake_20261201/`, `model1_dev_ablation_20261206/` và các thư mục capture liên quan. Các thư mục capture/ảnh là dữ liệu local, không được commit trong thay đổi này. Xem [MODEL1_CARD.md](../../MODEL1_CARD.md) cùng manifest của từng tập tại máy làm việc để biết phạm vi, group và trạng thái review; không cộng các tập này với dataset bbox ở trên.
 - [Báo cáo promotion](../../docs/MODEL1_PROMOTION_20261206_VI.md) ngày 2026-12-06 ghi nhận staging `val_b + dev_c` gồm 27 ảnh / 22 group. Đây là bằng chứng staging đã dùng trong quá trình phát triển, không phải đánh giá độc lập mù.
 - Holdout một lần của candidate A+B đã thất bại và được đánh dấu đã tiêu thụ; kết quả đó không đánh giá checkpoint A+B+C hiện tại. Checkpoint A+B+C chưa có blind holdout độc lập mới.
 - Công cụ gán nhãn và kiểm tra: `../../image-processing/scripts/keyboard/label_quad.py`, `check_quad_labels.py` và hướng dẫn tại `../../docs/KEYBOARD_QUAD_LABELING_GUIDE.md`.

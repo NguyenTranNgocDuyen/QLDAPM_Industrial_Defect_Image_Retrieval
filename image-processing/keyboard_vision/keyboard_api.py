@@ -1,76 +1,304 @@
 """Start with: python -m keyboard_vision.keyboard_api --port 8001."""
-import argparse, json, os, re, socket, time, uuid
+import argparse
+import json
+import os
+import re
+import socket
+import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlparse
-import cv2, numpy as np
-from io import BytesIO
+
+import cv2
+import numpy as np
 from PIL import Image, ImageOps
+
 from .config import CONFIG
-from .pipeline import ContourKeyboardLocalizer, ContourKeyDetector, cluster_rows, draw_grid_debug, geometry_defects, quality
-ROOT=Path(os.environ.get('KEYBOARD_OUTPUT_DIR', Path(__file__).resolve().parents[1] / 'outputs' / 'keyboard-inspections'))
+from .pipeline import ContourKeyDetector, cluster_rows, draw_grid_debug, geometry_defects, quality
+from .quad_localizer import project_defects_to_source
+from .yolo_quad_localizer import make_localizer, quad_localizer_state
+from shared_vision.perspective import PerspectiveCorrectionError, correct_perspective, draw_corners
+
+ROOT = Path(os.environ.get('KEYBOARD_OUTPUT_DIR', Path(__file__).resolve().parents[1] / 'outputs' / 'keyboard-inspections'))
+PUBLIC_ASSET_PREFIX = '/api/keyboard-inspections'
+WORKER_ASSET_PREFIX = '/api/keyboard-assets'
+
+
+def public_asset_url(inspection_id, filename):
+    return f'{PUBLIC_ASSET_PREFIX}/{inspection_id}/assets/{filename}'
+
+
 def model_state():
-    weights=os.environ.get('KEYBOARD_DEFECT_WEIGHTS')
-    return {'keyDetector': 'opencv_contour_baseline', 'keyboardDefectDetector': 'not_configured' if not weights else ('weights_present_not_loaded' if Path(weights).is_file() else 'weights_missing'), 'specificDefectLabels': 'geometry_heuristic_only'}
+    weights = os.environ.get('KEYBOARD_DEFECT_WEIGHTS')
+    return {
+        'keyboardQuadLocalizer': quad_localizer_state(),
+        'keyDetector': 'opencv_contour_baseline',
+        'keyboardDefectDetector': 'not_configured' if not weights else ('weights_present_not_loaded' if Path(weights).is_file() else 'weights_missing'),
+        'specificDefectLabels': 'geometry_heuristic_only',
+    }
+
+
 class Server(ThreadingHTTPServer):
-    allow_reuse_address=os.name!='nt'
+    allow_reuse_address = os.name != 'nt'
+
     def server_bind(self):
-        if os.name=='nt': self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        if os.name == 'nt':
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
-def result(inspection_id, image, status='insufficient_evidence', reasons=None, keyboard=None, defects=None, assets=None, elapsed=0):
-    h,w=image.shape[:2]; reasons=reasons or []; keyboard=keyboard or {'detected':False,'confidence':0.0,'layoutType':'unknown','rowsDetected':0,'keysExpected':None,'keysDetected':0,'referenceMode':'none','quality':quality(image)}
-    defects=defects or []
-    return {'inspectionId':inspection_id,'success':status!='processing_error','status':status,'hasDefect':bool(defects) if status=='completed' else False,'sourceImage':{'url':f'/api/keyboard-assets/{inspection_id}/source.png','width':w,'height':h,'coordinateSpace':'source'},'displayImage':{'url':f'/api/keyboard-assets/{inspection_id}/annotated.png','width':w,'height':h,'coordinateSpace':'processed'},'keyboard':keyboard,'defects':defects,'summary':{'defectCount':len(defects),'needsReview':status!='completed','reasons':reasons},'processing':{'preprocessingMs':0,'inferenceMs':0,'postprocessingMs':0,'totalMs':round(elapsed,2)},'assets':assets or {'annotatedImage':f'/api/keyboard-assets/{inspection_id}/annotated.png','rectifiedKeyboardImage':None,'keyGridDebugImage':None}}
+
+
+def localization_payload(quad):
+    source = quad.scores.get('source', 'opencv')
+    if source == 'yolo_seg':
+        meaning = 'yolo_seg_model_score'
+    elif source == 'opencv_fallback':
+        meaning = 'opencv_geometric_heuristic'
+    else:
+        source, meaning = 'opencv', 'opencv_geometric_heuristic'
+    corners = None if not quad.detected else [
+        {'label': label, 'x': float(point[0]), 'y': float(point[1])}
+        for label, point in zip(('TL', 'TR', 'BR', 'BL'), quad.corners)
+    ]
+    return {
+        'status': quad.status,
+        'corners': corners,
+        'coordinateSpace': 'source',
+        'confidence': float(quad.confidence),
+        'confidenceMeaning': meaning,
+        'rejectionReasons': list(quad.reasons),
+        'source': source,
+        'elapsedMs': round(float(quad.elapsed_ms), 2),
+    }
+
+
+def _keyboard_payload(localization, image_quality, rows=0, keys=0, layout='unknown'):
+    detected = localization['status'] == 'detected'
+    return {
+        'detected': detected,
+        'confidence': localization['confidence'],
+        'layoutType': layout,
+        'rowsDetected': rows,
+        'keysExpected': None,
+        'keysDetected': keys,
+        'referenceMode': 'none',
+        'quality': image_quality,
+    }
+
+
+def result(inspection_id, image, status='insufficient_evidence', reasons=None, keyboard=None,
+           defects=None, assets=None, elapsed=0, localization=None, processing=None):
+    h, w = image.shape[:2]
+    reasons = reasons or []
+    localization = localization or {
+        'status': 'insufficient_evidence', 'corners': None, 'coordinateSpace': 'source',
+        'confidence': 0.0, 'confidenceMeaning': 'not_available',
+        'rejectionReasons': reasons, 'source': 'not_run', 'elapsedMs': 0.0,
+    }
+    keyboard = keyboard or _keyboard_payload(localization, quality(image))
+    defects = defects or []
+    base = f'{PUBLIC_ASSET_PREFIX}/{inspection_id}/assets'
+    assets = assets or {
+        'annotatedImage': f'{base}/annotated.png', 'rectifiedKeyboardImage': None,
+        'localizationDebugImage': f'{base}/localization_debug.png', 'keyGridDebugImage': None,
+    }
+    timing = processing or {
+        'preprocessingMs': 0.0, 'inferenceMs': 0.0, 'postprocessingMs': 0.0,
+    }
+    return {
+        'inspectionId': inspection_id, 'success': status != 'processing_error', 'status': status,
+        'hasDefect': bool(defects) if status == 'completed' else False,
+        'sourceImage': {'url': f'{base}/source.png', 'width': w, 'height': h, 'coordinateSpace': 'source'},
+        'displayImage': {'url': f'{base}/annotated.png', 'width': w, 'height': h, 'coordinateSpace': 'source'},
+        'localization': localization, 'keyboard': keyboard, 'defects': defects,
+        'summary': {'defectCount': len(defects), 'needsReview': status != 'completed', 'reasons': reasons},
+        'processing': {**timing, 'totalMs': round(elapsed, 2)},
+        'assets': assets,
+    }
+
+
+def _write_asset(path, image):
+    if not cv2.imwrite(str(path), image):
+        raise OSError(f'Could not write image asset: {path.name}')
+
+
+class InvalidImageError(ValueError):
+    pass
+
+
+def error_response(code, message):
+    return {'success': False, 'error': code, 'message': message, 'timestamp': int(time.time() * 1000)}
+
+
 def decode_keyboard_image(body):
-    """Decode locally so this worker never imports phone-damage code."""
+    """Decode an upload and apply EXIF orientation before establishing source coordinates."""
     try:
         with Image.open(BytesIO(body)) as opened:
             if opened.format not in {'JPEG', 'PNG', 'WEBP'}:
-                raise ValueError('unsupported image format')
+                raise InvalidImageError('Only JPEG, PNG, and WebP images are supported.')
             rgb = np.asarray(ImageOps.exif_transpose(opened).convert('RGB'))
+            if rgb.size == 0 or rgb.shape[0] <= 0 or rgb.shape[1] <= 0:
+                raise InvalidImageError('The uploaded image is empty.')
+    except InvalidImageError:
+        raise
     except (OSError, ValueError) as exc:
-        raise ValueError('Tệp tải lên không phải ảnh JPEG, PNG hoặc WebP hợp lệ.') from exc
+        raise InvalidImageError('The uploaded file is not a valid JPEG, PNG, or WebP image.') from exc
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
+
 def analyze(body):
-    started=time.perf_counter(); image=decode_keyboard_image(body)
-    iid=str(uuid.uuid4()); folder=ROOT/iid; folder.mkdir(parents=True,exist_ok=False); cv2.imwrite(str(folder/'source.png'),image)
-    q=quality(image)
-    if q['status']!='acceptable':
-        cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=q['reasons'],elapsed=(time.perf_counter()-started)*1000)
-    roi, confidence, origin=ContourKeyboardLocalizer().localize(image)
-    if roi is None:
-        cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=['Không tìm đủ vùng bàn phím để kết luận.'],elapsed=(time.perf_counter()-started)*1000)
-    keys=ContourKeyDetector().detect(roi); rows=cluster_rows(keys)
-    if len(keys)<8 or len(rows)<2:
-        cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=['Không phát hiện đủ lưới phím đáng tin cậy.'],keyboard={'detected':True,'confidence':confidence,'layoutType':'unknown','rowsDetected':len(rows),'keysExpected':None,'keysDetected':len(keys),'referenceMode':'none','quality':q},elapsed=(time.perf_counter()-started)*1000)
-    defects=geometry_defects(rows, origin); annotated=image.copy()
-    for d in defects:
-        b=d['bbox']
-        cv2.rectangle(annotated,(b['x1'],b['y1']),(b['x2'],b['y2']),(0,0,255),2)
-    cv2.imwrite(str(folder/'annotated.png'),annotated); cv2.imwrite(str(folder/'rectified.png'),roi); cv2.imwrite(str(folder/'key_grid_debug.png'),draw_grid_debug(roi,rows))
-    keyboard={'detected':True,'confidence':round(confidence,2),'layoutType':'custom','rowsDetected':len(rows),'keysExpected':None,'keysDetected':len(keys),'referenceMode':'none','quality':q}
-    return result(iid,image,'completed',keyboard=keyboard,defects=defects,assets={'annotatedImage':f'/api/keyboard-assets/{iid}/annotated.png','rectifiedKeyboardImage':f'/api/keyboard-assets/{iid}/rectified.png','keyGridDebugImage':f'/api/keyboard-assets/{iid}/key_grid_debug.png'},elapsed=(time.perf_counter()-started)*1000)
+    started = time.perf_counter()
+    timings = {'preprocessingMs': 0.0, 'inferenceMs': 0.0, 'postprocessingMs': 0.0}
+    stage_started = time.perf_counter()
+    image = decode_keyboard_image(body)
+    inspection_id = str(uuid.uuid4())
+    folder = ROOT / inspection_id
+    folder.mkdir(parents=True, exist_ok=False)
+    _write_asset(folder / 'source.png', image)
+    image_quality = quality(image)
+    timings['preprocessingMs'] = (time.perf_counter() - stage_started) * 1000
+
+    if image_quality['status'] != 'acceptable':
+        stage_started = time.perf_counter()
+        _write_asset(folder / 'annotated.png', image)
+        _write_asset(folder / 'localization_debug.png', image)
+        timings['postprocessingMs'] = (time.perf_counter() - stage_started) * 1000
+        return result(inspection_id, image, reasons=image_quality['reasons'],
+                      elapsed=(time.perf_counter() - started) * 1000, processing=timings)
+
+    stage_started = time.perf_counter()
+    quad = make_localizer().localize(image)
+    timings['inferenceMs'] += (time.perf_counter() - stage_started) * 1000
+    localization = localization_payload(quad)
+    localization['elapsedMs'] = round((time.perf_counter() - stage_started) * 1000, 2)
+    stage_started = time.perf_counter()
+    debug = draw_corners(image, quad.corners) if quad.detected else image
+    _write_asset(folder / 'localization_debug.png', debug)
+    if not quad.detected:
+        _write_asset(folder / 'annotated.png', image)
+        reasons = quad.reasons or ['Could not locate enough keyboard evidence.']
+        timings['postprocessingMs'] += (time.perf_counter() - stage_started) * 1000
+        return result(inspection_id, image, reasons=reasons,
+                      elapsed=(time.perf_counter() - started) * 1000,
+                      localization=localization, processing=timings)
+
+    if quad.rectified_image is not None and quad.transform_matrix is not None:
+        rectified_image = quad.rectified_image
+        transform_matrix = quad.transform_matrix
+    else:
+        try:
+            rect = correct_perspective(image, quad.corners, landscape=True)
+            rectified_image = rect.image
+            transform_matrix = rect.transform_matrix
+        except PerspectiveCorrectionError as exc:
+            _write_asset(folder / 'annotated.png', image)
+            reasons = [f'Could not rectify the detected quadrilateral: {exc}']
+            timings['postprocessingMs'] += (time.perf_counter() - stage_started) * 1000
+            return result(inspection_id, image, reasons=reasons,
+                          elapsed=(time.perf_counter() - started) * 1000,
+                          localization=localization, processing=timings)
+
+    timings['postprocessingMs'] += (time.perf_counter() - stage_started) * 1000
+    roi = rectified_image
+    rectified_url = public_asset_url(inspection_id, 'rectified.png')
+    _write_asset(folder / 'rectified.png', roi)
+    rectified_assets = {
+        'annotatedImage': public_asset_url(inspection_id, 'annotated.png'),
+        'rectifiedKeyboardImage': rectified_url,
+        'localizationDebugImage': public_asset_url(inspection_id, 'localization_debug.png'),
+        'keyGridDebugImage': None,
+    }
+    stage_started_inference = time.perf_counter()
+    keys = ContourKeyDetector().detect(roi)
+    rows = cluster_rows(keys)
+    timings['inferenceMs'] += (time.perf_counter() - stage_started_inference) * 1000
+    if len(keys) < 8 or len(rows) < 2:
+        stage_started = time.perf_counter()
+        _write_asset(folder / 'annotated.png', image)
+        keyboard = _keyboard_payload(localization, image_quality, rows=len(rows), keys=len(keys))
+        reasons = ['Not enough reliable key-grid evidence was found.']
+        timings['postprocessingMs'] += (time.perf_counter() - stage_started) * 1000
+        return result(inspection_id, image, reasons=reasons, keyboard=keyboard,
+                      elapsed=(time.perf_counter() - started) * 1000,
+                      localization=localization, processing=timings,
+                      assets=rectified_assets)
+
+    stage_started = time.perf_counter()
+    defects = project_defects_to_source(geometry_defects(rows), transform_matrix)
+    annotated = draw_corners(image, quad.corners)
+    for defect in defects:
+        box = defect['bbox']
+        cv2.rectangle(annotated, (box['x1'], box['y1']), (box['x2'], box['y2']), (0, 0, 255), 2)
+    _write_asset(folder / 'annotated.png', annotated)
+    _write_asset(folder / 'key_grid_debug.png', draw_grid_debug(roi, rows))
+    keyboard = _keyboard_payload(localization, image_quality, rows=len(rows), keys=len(keys), layout='custom')
+    assets = {
+        'annotatedImage': public_asset_url(inspection_id, 'annotated.png'),
+        'rectifiedKeyboardImage': rectified_url,
+        'localizationDebugImage': public_asset_url(inspection_id, 'localization_debug.png'),
+        'keyGridDebugImage': public_asset_url(inspection_id, 'key_grid_debug.png'),
+    }
+    timings['postprocessingMs'] += (time.perf_counter() - stage_started) * 1000
+    return result(inspection_id, image, 'completed', keyboard=keyboard, defects=defects,
+                  assets=assets, elapsed=(time.perf_counter() - started) * 1000,
+                  localization=localization, processing=timings)
+
+
 def handler():
- class H(BaseHTTPRequestHandler):
-  def json(self,code,value):
-   data=json.dumps(value,ensure_ascii=False,allow_nan=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
-  def do_GET(self):
-   path=urlparse(self.path).path
-   if path=='/health': return self.json(200,{'status':'ready','configVersion':CONFIG['version'],'models':model_state()})
-   match=re.fullmatch(r'/api/keyboard-assets/([0-9a-f-]{36})/([a-z_]+\.png)',path)
-   if match and (file:=ROOT/match[1]/match[2]).is_file():
-    data=file.read_bytes(); self.send_response(200); self.send_header('Content-Type','image/png'); self.send_header('Content-Length',str(len(data))); self.end_headers(); return self.wfile.write(data)
-   self.json(404,{'error':'not_found'})
-  def do_POST(self):
-   if urlparse(self.path).path!='/analyze': return self.json(404,{'error':'not_found'})
-   try:
-    length=int(self.headers.get('Content-Length','0'))
-    if not 0<length<=CONFIG['max_upload_bytes']: return self.json(413,{'error':'invalid_upload_size'})
-    self.json(200,analyze(self.rfile.read(length)))
-   except ValueError as e: self.json(422,{'status':'insufficient_evidence','error':str(e)})
-   except Exception as e: self.json(500,{'status':'processing_error','error':'Keyboard worker processing failed.'})
- return H
+    class H(BaseHTTPRequestHandler):
+        def json(self, code, value):
+            data = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
+            self.send_response(code)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            path = urlparse(self.path).path
+            if path == '/health':
+                return self.json(200, {'status': 'ready', 'configVersion': CONFIG['version'], 'models': model_state()})
+            match = re.fullmatch(
+                re.escape(WORKER_ASSET_PREFIX) + r'/([0-9a-f-]{36})/([a-z_]+\.png)', path
+            )
+            if match and (file := ROOT / match[1] / match[2]).is_file():
+                data = file.read_bytes()
+                self.send_response(200)
+                self.send_header('Content-Type', 'image/png')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
+            self.json(404, error_response('RESOURCE_NOT_FOUND', 'Asset or endpoint not found.'))
+
+        def do_POST(self):
+            if urlparse(self.path).path != '/analyze':
+                return self.json(404, error_response('RESOURCE_NOT_FOUND', 'Endpoint not found.'))
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+            except ValueError:
+                return self.json(400, error_response('BAD_REQUEST', 'Content-Length must be an integer.'))
+            if length <= 0:
+                return self.json(400, error_response('BAD_REQUEST', 'Request body must not be empty.'))
+            if length > CONFIG['max_upload_bytes']:
+                return self.json(413, error_response('PAYLOAD_TOO_LARGE', 'Uploaded image exceeds the configured size limit.'))
+            try:
+                self.json(200, analyze(self.rfile.read(length)))
+            except InvalidImageError as exc:
+                self.json(422, error_response('INVALID_IMAGE', str(exc)))
+            except Exception:
+                self.json(500, error_response('PROCESSING_ERROR', 'Keyboard worker processing failed.'))
+
+    return H
+
+
 def main():
- p=argparse.ArgumentParser(); p.add_argument('--host',default='127.0.0.1');p.add_argument('--port',type=int,default=8001);a=p.parse_args();Server((a.host,a.port),handler()).serve_forever()
-if __name__=='__main__': main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--host', default='127.0.0.1')
+    parser.add_argument('--port', type=int, default=8001)
+    args = parser.parse_args()
+    Server((args.host, args.port), handler()).serve_forever()
+
+
+if __name__ == '__main__':
+    main()

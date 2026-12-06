@@ -5,6 +5,7 @@ __pycache__/
 *.pyd
 .Python
 .venv/
+image-processing/.venv-keyboard-labeler/
 venv/
 env/
 ENV/
@@ -16,6 +17,8 @@ htmlcov/
 # Generated experiment & training artifacts
 outputs/keyboard-inspections/
 outputs/keyboard-training/
+outputs/label-check/
+outputs/keyboard-classic/
 outputs/pytest-local/
 image-processing/outputs/
 runs/
@@ -56,6 +59,7 @@ app/android/local.properties
 *.class
 
 # Datasets and training images/labels (keep only documentation & gitkeep)
+data/keyboard_yolo/
 datasets/keyboard/derived/
 datasets/keyboard/external/
 datasets/keyboard/training_dataset/

@@ -6,6 +6,8 @@ Feature này độc lập với phone-damage: worker chạy `python -m keyboard_
 
 Backend gọi worker keyboard tại `KEYBOARD_SERVICE_URL` (mặc định `127.0.0.1:8001`) qua `POST /api/keyboard-inspections`. Ảnh phải là JPEG/PNG/WebP không quá 25 MB. API trả contract `contracts/keyboard-inspection-result.schema.json` và lưu lịch sử trong `keyboard_inspections`/`keyboard_defects`.
 
+Quy ước góc, ảnh nắn/debug, confidence và fallback của Model 1 được chốt tại [docs/MODEL1_KEYBOARD_RECTIFICATION.md](MODEL1_KEYBOARD_RECTIFICATION.md#11-contract-model-1-và-quy-tắc-tích-hợp); góc trong `localization.corners` luôn thuộc `sourceImage`. URL asset công khai dùng `/api/keyboard-inspections/{inspectionId}/assets/{filename}`; response lỗi theo `contracts/keyboard-inspection-error.schema.json`.
+
 ---
 
 ## 1. Quyết định Triển khai Kiến trúc (Architecture Decisions)
@@ -47,6 +49,7 @@ Thay vì bắt một mô hình Object Detection đơn lẻ phải học tất c�
 
 - Baseline OpenCV hiện chỉ kết luận `missing_key`, `shifted_key`, `tilted_key` khi có vùng bàn phím và lưới phím đủ tin cậy (tối thiểu 8 phím và 2 hàng).
 - Ảnh mờ/tối, không có bàn phím hoặc không đủ lưới trả `insufficient_evidence` / “Cần kiểm tra thủ công” kèm lý do giải thích chi tiết trong `summary.reasons`.
+- Khi bộ định vị đã tìm được bốn góc và perspective correction thành công, ảnh bàn phím đã nắn theo chiều ngang vẫn được lưu/trả về kể cả khi bộ dò lưới phím không đủ bằng chứng; trạng thái vẫn là `insufficient_evidence` cho phần phân tích lưới.
 - **Tuyệt đối không kết luận** về switch cơ học, mạch điện, pin, Bluetooth, USB hoặc firmware.
 
 ---

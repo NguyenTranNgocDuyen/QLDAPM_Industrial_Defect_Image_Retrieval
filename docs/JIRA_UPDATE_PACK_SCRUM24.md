@@ -7,7 +7,7 @@ Branch: `thuy-model1-rectification`
 Latest pushed commit: `aa2c8ad`
 
 Pull request: [#3 — feat: add keyboard Model 1 rectification integration](https://github.com/NguyenTranNgocDuyen/QLDAPM_Industrial_Defect_Image_Retrieval/pull/3)
-PR state: open, base `main`, GitHub reports mergeable/clean. The project owner asked to leave it unmerged for now.
+PR state: open, base `main`, mergeability is pending GitHub recalculation after the latest push. The project owner asked to leave it unmerged for now.
 
 ## Shared verification evidence
 
@@ -61,4 +61,4 @@ PR state: open, base `main`, GitHub reports mergeable/clean. The project owner a
 
 **Suggested status:** Keep In Progress until PR #3 is merged into `main`, then transition to Done if the team accepts the above child-task scope.
 
-PR #3 is open and reports clean/mergeable. It remains intentionally unmerged at the project owner's request.
+PR #3 is open and remains intentionally unmerged at the project owner's request. Recheck its mergeability after GitHub processes the latest push.

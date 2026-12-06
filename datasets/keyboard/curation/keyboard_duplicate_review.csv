@@ -1,0 +1,41 @@
+﻿train_image,other_split,other_image,dhash_distance,decision,note
+10026_jpg.rf.6bcba8d92ecd5caad2ac41323a7880b6.jpg,valid,10179_jpeg_jpg.rf.31727689b7f4f28da6a029c5356b1048.jpg,0,drop_train,Same scene/photo; visually duplicate.
+10095_jpg.rf.168621b99bb4706b7f94828ee75b6e27.jpg,test2,keyboard-51_jpg.rf.3fff9dffd7dea7c120ca44c47a311a8d.jpg,4,keep_train,"Similar key layout, visibly different keyboard image."
+10202_jpg.rf.83a36fc16efda9497ef4b87c833f7f3a.jpg,valid,10164_jpg.rf.c63b1504d31aac1991d3c2ee1c79b08a.jpg,1,drop_train,Same scene/photo; visually duplicate.
+10363_jpg.rf.b9c37ad801d3f45620bcf87a7a683552.jpg,valid,image20_jpeg_jpg.rf.25bd89815611d4c73da5881a40a9c898.jpg,2,keep_train,Different model and shape.
+321767_10_i1064_jpg.rf.a3ea24724bbe91700cd1d09cdd84adb4.jpg,test2,image13_jpeg_jpg.rf.e1d12634156024a587e4406a68cb4e3d.jpg,4,keep_train,"Similar full-size keyboards, different images."
+4X30M86879_500_png.rf.1d38e07409cbe9e9a6e19b6cd017ea01.jpg,valid,image20_jpeg_jpg.rf.25bd89815611d4c73da5881a40a9c898.jpg,3,keep_train,Different keyboard model.
+Apple-Magic-Keyboard-widok-ogolny_jpg.rf.147f2b55f85cf32d6566965477463bcd.jpg,valid,images103_jpg.rf.af80ec248f2a8f5d56b0cb335198dbe2.jpg,2,drop_train,Same Apple Magic keyboard product; crops/padding differ.
+Apple-Magic-Keyboard-widok-ogolny_jpg.rf.147f2b55f85cf32d6566965477463bcd.jpg,valid,images136_jpg.rf.c959cd3c24b043f08019158db67fdb91.jpg,3,drop_train,Same Apple Magic keyboard product; crops/padding differ.
+b5cbe9cd-f6de-429c-b04d-6c236ddc1a5f_png.rf.778b5d3b0945e2ed4f03e64fa3b696dc.jpg,valid,images100_jpg.rf.0505e26f73401d6ec1659658eefd5d3e.jpg,4,keep_train,Laptop keyboard versus external RGB keyboard.
+big_large-harpo-kla-clevy-bzp_jpg.rf.53b63ff41f55b5fc85a91f8084a3ef71.jpg,test2,images202_jpg.rf.8ac5f7e64d0c14d0e24f171a6450203a.jpg,1,keep_train,Different keyboard models and colors.
+Computer-keyboard-119_jpg.rf.b11d5f1920257568d9d9ac22926af1c6.jpg,valid,images100_jpg.rf.0505e26f73401d6ec1659658eefd5d3e.jpg,1,keep_train,Clearly different keyboard models: silver rotary-control board vs compact RGB board.
+Computer-keyboard-121_jpg.rf.c7359f25f640b92317186e25e5af8a20.jpg,test2,image34_jpeg_jpg.rf.94a402f3e45409c3cdae6dbf5c1f1fc1.jpg,4,keep_train,Clearly different keyboard types/layouts.
+Computer-keyboard-128_jpg.rf.e0086df283147d2bfeb64b03c8de5e2d.jpg,valid,keyboard-40_jpg.rf.cc1b30f92dd45b61efcf0c853ff924bc.jpg,3,keep_train,Keyboard illustration vs slim white keyboard photo; clearly different.
+Computer-keyboard-152_jpg.rf.5e45c1d10bb564865a2d632002d216f4.jpg,valid,Computer-keyboard-176_jpg.rf.fe10b86a3eced4f85df52d3387d5708d.jpg,2,keep_train,Different silver keyboard models and layouts.
+Computer-keyboard-159_jpg.rf.a36e946d02185ab216ca400663c764c2.jpg,valid,images47_jpg.rf.d538a0319822d317dae2be69a70caebf.jpg,4,keep_train,Keyboard layout diagram vs curved physical keyboard.
+Computer-keyboard-169_jpg.rf.9e0518bb2ee88d04a24f48b2286ce43c.jpg,valid,images219_jpg.rf.7a11958f42662f2dce6b7be2f1470b20.jpg,4,keep_train,Dark gaming keyboard vs white desk keyboard scene.
+Computer-keyboard-173_jpg.rf.b934184b3ee4f5427de6a56740e9cb40.jpg,valid,10334_jpg.rf.8f7738092aaaddce992a1b0b0ae550e1.jpg,3,keep_train,Clearly different full-size keyboards.
+Computer-keyboard-34_jpg.rf.81bf39c3ab9ba5c7699755ce95bcafb8.jpg,test2,Computer-keyboard-60_jpg.rf.ddd0301c5c650aee0b1668af403e450c.jpg,3,drop_train,Same Apple keyboard product family; train image is a separate shot.
+Computer-keyboard-55_jpg.rf.3948fada6e7713f9761f8abb92eeed55.jpg,valid,10417_jpg.rf.223a7a4db1e1da737997329e9ca2765e.jpg,4,keep_train,Clearly different keyboard models.
+ctl-ctl-wireless-keyboard-for-chrome-os-works-with-chromebook-29142051258456_1200x1200_crop_center_jpg.rf.b49e49480850921f81d2560c2c481842.jpg,valid,MacTigr-thumb-top_jpeg.rf.909ae0e93079118a9d689febabb28130.jpg,4,keep_train,Compact keyboard vs full-size keyboard with numpad.
+download-18-_jpg.rf.2e8b92d6266bc2fb80bd502fc6fda67e.jpg,valid,hq720_jpg.rf.62225d4b56b00d96583004ee6b5c9fff.jpg,0,drop_train,Same keyboard product photo with minor crop/brightness changes.
+image14_jpeg_jpg.rf.6abffd600701a076bef2eb2786eb4fd6.jpg,valid,images152_jpg.rf.b8c9045f672ac8b40125eab19907e690.jpg,3,keep_train,Palm-rest RGB external keyboard vs laptop keyboard.
+image17_jpeg_jpg.rf.8bb6843ba80632ca44a2858a18233437.jpg,valid,images103_jpg.rf.af80ec248f2a8f5d56b0cb335198dbe2.jpg,4,drop_train,Same white Apple keyboard product image.
+image25_jpeg_jpg.rf.6efcfafb3fe753176b75480cc6ee86e7.jpg,valid,images100_jpg.rf.0505e26f73401d6ec1659658eefd5d3e.jpg,4,keep_train,RGB full-size keyboard vs compact black keyboard.
+image2_jpeg_jpg.rf.96a17c5283951e0f36b10a4fbc4ce63c.jpg,valid,image20_jpeg_jpg.rf.25bd89815611d4c73da5881a40a9c898.jpg,2,drop_train,Same keyboard image/model; train copy is near duplicate.
+image2_jpeg_jpg.rf.96a17c5283951e0f36b10a4fbc4ce63c.jpg,test2,image13_jpeg_jpg.rf.e1d12634156024a587e4406a68cb4e3d.jpg,2,drop_train,Same keyboard image/model; train copy is near duplicate.
+image33_jpeg_jpg.rf.da8c4e122f8988beb3d3793a831e4aa3.jpg,test2,a1_jpg.rf.b515f3e30417c7018d939c31ec61ebbd.jpg,2,drop_train,Same full-size keyboard product image/model; near duplicate.
+images13_jpg.rf.bde01bcc83efbc8e68b5546b9df9bb11.jpg,valid,keyboard-66_jpg.rf.dcbd2bd892daf02225de13d7a40c7b73.jpg,3,keep_train,Standard full-size keyboard vs RGB gaming keyboard.
+images231_jpg.rf.e5078347d5210eba4e36047620a398de.jpg,test2,images191_jpg.rf.2ea440248b2e3d5437fd4bd1c0a35f14.jpg,4,drop_train,"Both are very similar white slim full-size keyboards; unclear distinction, remove train by default."
+images57_jpg.rf.28fa5449750a010ec6312e91ef5982e0.jpg,valid,big_0003248-visionboard-2-specjalistyczna-klawiatura-komputerowa_png_jpg.rf.f390486b179921a803ca57937b0eb5b7.jpg,3,drop_train,Same keyboard diagram/product image; crop differs.
+keyboard-14_jpg.rf.6dac231453b8a2212cd5cc13b1f58712.jpg,valid,keyboard-14_jpg.rf.275a0f4cd0ac43d8c0bd5657dfd016be.jpg,1,drop_train,Same keyboard and mouse scene; brightness/crop differs.
+keyboard-16_jpg.rf.580db553356981af82042c632fb4c698.jpg,valid,keyboard-16_jpg.rf.659b03bae180643fd5175015d4c01961.jpg,4,drop_train,Same keyboard and mouse scene; crop/brightness differs.
+keyboard-17_jpg.rf.f60867f5352c3a0a696ebd7ce795945c.jpg,test2,keyboard-17_jpg.rf.f858348f1281656d72feaab04548a28f.jpg,3,drop_train,Same keyboard and mouse scene; brightness differs.
+keyboard-20_jpg.rf.7f2be0880e1f6afffa2d09bf6aed28b3.jpg,valid,keyboard-20_jpg.rf.228bda6dac7b5da2b77839dd04572e89.jpg,0,drop_train,Same RGB keyboard scene; identical image.
+keyboard-20_jpg.rf.813cf061302cc14955919b80b5d4d26d.jpg,valid,keyboard-20_jpg.rf.228bda6dac7b5da2b77839dd04572e89.jpg,4,drop_train,Same RGB keyboard scene; crop/brightness differs.
+keyboard-29_jpg.rf.525505235bfa83402e683f00c2cfb5e3.jpg,valid,keyboard-29_jpg.rf.460ae037fd591339556549b1da2a884c.jpg,2,drop_train,Same keyboard and tabletop scene; near duplicate.
+keyboard-38_jpg.rf.d80f596186679faeb5cd96222b6e8c74.jpg,valid,keyboard-38_jpg.rf.7f05a6f3c45905f881d8b4774f8cf98d.jpg,2,drop_train,Same keyboard and tabletop scene; crop/brightness differs.
+keyboard-54_jpg.rf.d359e46c5f6fa7901d5c5094269b9387.jpg,test2,keyboard-54_jpg.rf.fe782510a1280df379659c20c0613f11.jpg,1,drop_train,Same keyboard with accessories scene; crop/brightness differs.
+number-slide-compact-keyboard-aerial_jpg.rf.b16f7d41d1d087f347c646b61ddd4d17.jpg,valid,images109_jpg.rf.66135be5c6d2fb6b9751833a56eb4484.jpg,4,keep_train,Compact keyboard vs full-size keyboard with mouse.
+Wasabi__HomeBanner_png.rf.9f19ab2f812b06dca319f48a3e94246f.jpg,valid,Artimis-1_jpg.rf.2fb74fe9e122d5a265dbe57c56a38b32.jpg,4,keep_train,Mint keyboard product vs RGB gaming keyboard.

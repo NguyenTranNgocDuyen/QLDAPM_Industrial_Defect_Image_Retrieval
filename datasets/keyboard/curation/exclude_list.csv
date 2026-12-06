@@ -1,0 +1,9 @@
+﻿split,pattern,reason
+# --- Đề xuất loại (nhìn từ lưới 28 ảnh nhiều box; hãy mở ảnh để xác nhận trước khi --apply) ---
+valid,20240515_Mechanical-Keyboard-Infographic-Layout-1_600px-2x_png.rf.,sơ đồ/infographic layout phím, không phải ảnh bàn phím thật
+valid,Computer-keyboard-48_jpg.rf.ccb4cc76456e260e46db57b7a4abe680,sơ đồ layout phím, không phải ảnh bàn phím thật
+train,10402_jpg.rf.4507dbc4c52a80b69fc9c21a0fe97c32,một box ôm cả bộ chuột + tai nghe + bàn phím
+# --- Cần xem kỹ hơn (bỏ dấu # nếu quyết định loại) ---
+#train,10323_jpg.rf.,box chồng lấn nhiều
+#train,keyboard-31_jpg.rf.,ảnh xoay do augment, box có vẻ lệch
+#train,Computer-keyboard-16_jpg.rf.,box chồng lấn / có vẻ lệch

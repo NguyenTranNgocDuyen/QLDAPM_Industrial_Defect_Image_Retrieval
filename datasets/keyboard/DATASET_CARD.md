@@ -7,6 +7,9 @@
 | Kaggle Keyboard Key Detection Dataset | keycap/key-grid detection | 5,254 | CC BY 4.0; downloaded 2026-11-16. |
 | Roboflow BSX Keyboard Defect Detection | binary `keyboard_defect` | 544 raw / 429 unique | CC BY 4.0; downloaded 2026-11-16. |
 | Roboflow RSI Keyboard Defect Detection | provenance only | 429 | CC BY 4.0; downloaded 2026-11-16; exact subset of BSX, not a second training source. |
+| Roboflow KEYBOARD (`test-m8ckl/keyboard-ataj7`) | keyboard bounding-box cropper | 1,000 | CC BY 4.0; downloaded 2026-11-23; Pascal VOC boxes only, not keyboard-corner labels. |
+
+**Ghi chú nguồn ảnh (Roboflow KEYBOARD):** giấy phép CC BY 4.0 áp dụng cho dataset theo trang Roboflow; nguồn gốc từng ảnh bên trong chưa được xác minh, và một số tên file trông giống ảnh sản phẩm hoặc banner trang web. Bộ này chỉ dùng cho mục đích học tập và nghiên cứu nội bộ của đồ án; không phân phối lại ảnh.
 
 ## Derived BSX export
 
@@ -28,9 +31,37 @@ for `missing_key`, `shifted_key`, or `tilted_key`.
    - Kaggle Key Detection: https://www.kaggle.com/datasets/farmermatzle/keyboard-key-detection
    - Roboflow BSX: https://universe.roboflow.com/bsx-xprrg/keyboard-defect-detection-e8dcz
    - Roboflow RSI: https://universe.roboflow.com/rsi-fcy8m/keyboard-defect-detection
+   - Roboflow KEYBOARD: https://universe.roboflow.com/test-m8ckl/keyboard-ataj7
 
-## Limits
+## Làm sạch dữ liệu (cập nhật 2026-11-24)
 
-The network data supplies no verified per-class labels for shifted or tilted keys.
-Specific geometry labels in the application are experimental OpenCV heuristics;
-only generic binary keyboard-defect evaluation is supported by BSX.
+**Ảnh đã loại khỏi dataset YOLO** (di chuyển sang `data/keyboard_yolo/excluded/`, ảnh/XML nguồn không đổi; chi tiết trong `excluded_log.csv`):
+- valid_0067 (`20240515_Mechanical-Keyboard-Infographic-Layout...`): sơ đồ layout, không phải ảnh bàn phím thật.
+- valid_0100 (`Computer-keyboard-48_jpg.rf.ccb4...`): sơ đồ layout (Bamini Tamil), không phải ảnh thật.
+- train_0197 (`10402_jpg.rf.4507...`): box ngoài ôm cả bộ chuột, tai nghe và bàn phím.
+Ngoài ra 18 ảnh train bị loại ở bước lọc ảnh gần trùng (`source_map.csv`, `included=no`).
+
+**Số liệu sau làm sạch và loại rò rỉ:** 644 train / 198 valid / 100 test2 ảnh; số base khác nhau: 579 / 192 / 99. 55 base có nhiều bản augment trong train trước khi loại rò rỉ; sau khi loại các bản train cùng base, còn 18 base xuất hiện nhiều split.
+
+**Rò rỉ giữa các split:** xem thủ công 36 cặp (bản train so với valid/test2) của các base xuất hiện nhiều split: 20 base là cùng ảnh gốc (khác bản augment), 16 base chỉ trùng tên. Đã loại 37 ảnh train thuộc 20 base này (chi tiết trong `excluded_log.csv`); các split còn 644/198/100. dHash 9x8 ngưỡng <=4 không bắt được các bản augment (cặp cùng ảnh có dHash 8-22); không dùng dHash để khẳng định không có rò rỉ. Valid/test2 Roboflow có thể chứa bản augment (xoay, viền đen) và còn rò rỉ ở các base khác tên; chỉ dùng giám sát khi train, không phải tập đánh giá cuối. Chi tiết overlap: `outputs/keyboard-training/source-base-overlap.csv` (không nằm trong git).
+
+**Cách dùng:** valid/test2 Roboflow chỉ để giám sát khi train, không phải tập đánh giá cuối; đánh giá cuối dùng ảnh tự chụp chia theo nhóm cảnh (`group_id`). Localizer của repo (`keyboard_vision/yolo_quad_localizer.py`) cần model YOLO segment; bộ bbox này chỉ dùng để khởi tạo hoặc tạo dữ liệu tổng hợp.
+
+Hướng dẫn gán nhãn tứ giác: `docs/KEYBOARD_QUAD_LABELING_GUIDE.md`.
+
+Hướng dẫn tái tạo dataset bbox YOLO: [REPRODUCE.md](REPRODUCE.md).
+
+## Mô hình liên quan
+
+- `runs/detect/keyboard-smoke-3/weights/best.pt` chỉ là lượt kiểm tra pipeline 3 epoch trên CPU, không dùng làm model chính thức.
+- Quy ước đặt tên: `<đối tượng>_<chức năng>_<kiểu model>_<kiến trúc>_<phiên bản>.pt`; ví dụ `keyboard_bbox_det_yolov8n_v1.pt` và `keyboard_quad_seg_yolov8n_v1.pt`.
+- Localizer của repo cần model segment; model detect (bbox) không dùng trực tiếp cho localizer.
+- Xem [hướng dẫn huấn luyện bbox trên GPU](../../docs/KEYBOARD_BBOX_RETRAIN.md).
+
+## Ảnh tự chụp (nhãn tứ giác)
+
+- `../../outputs/keyboard-training/trial-labels/gt.csv` là bản ghi pilot cũ (1 ảnh), không phải thống kê nhãn hiện tại của Model 1.
+- Manifest và dữ liệu tứ giác Model 1 được quản lý riêng tại `model1_group_split_20261201/`, `model1_capture_intake_20261201/`, `model1_dev_ablation_20261206/` và các thư mục capture liên quan. Xem [MODEL1_CARD.md](../../MODEL1_CARD.md) cùng manifest của từng tập để biết phạm vi, group và trạng thái review; không cộng các tập này với dataset bbox ở trên.
+- [Báo cáo promotion](../../docs/MODEL1_PROMOTION_20261206_VI.md) ngày 2026-12-06 ghi nhận staging `val_b + dev_c` gồm 27 ảnh / 22 group. Đây là bằng chứng staging đã dùng trong quá trình phát triển, không phải đánh giá độc lập mù.
+- Holdout một lần của candidate A+B đã thất bại và được đánh dấu đã tiêu thụ; kết quả đó không đánh giá checkpoint A+B+C hiện tại. Checkpoint A+B+C chưa có blind holdout độc lập mới.
+- Công cụ gán nhãn và kiểm tra: `../../image-processing/scripts/keyboard/label_quad.py`, `check_quad_labels.py` và hướng dẫn tại `../../docs/KEYBOARD_QUAD_LABELING_GUIDE.md`.

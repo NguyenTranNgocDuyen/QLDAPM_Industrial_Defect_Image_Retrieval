@@ -13,6 +13,7 @@ from http.server import ThreadingHTTPServer
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from keyboard_vision import keyboard_api
 from keyboard_vision.config import CONFIG
+from keyboard_vision.pipeline import KeyCandidate
 from keyboard_vision.quad_localizer import KeyboardQuad
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -149,11 +150,11 @@ def _png_bytes():
     return stream.getvalue()
 
 
-def _prepare_analyze(monkeypatch, keys, rectified_image=None):
+def _prepare_analyze(monkeypatch, keys, rectified_image=None, transform=None):
     corners = np.asarray([[10, 10], [100, 10], [100, 60], [10, 60]], np.float32)
     quad = KeyboardQuad('detected', corners, 0.8, [], {'source': 'opencv'}, 1.0,
                         rectified_image=rectified_image,
-                        transform_matrix=np.eye(3) if rectified_image is not None else None)
+                        transform_matrix=(np.eye(3) if transform is None else transform) if rectified_image is not None else None)
     monkeypatch.setattr(keyboard_api, 'quality', lambda image: {
         'status': 'acceptable', 'blurScore': 20.0, 'brightnessScore': 100.0,
         'perspectiveScore': 0.0, 'reasons': [],
@@ -162,10 +163,11 @@ def _prepare_analyze(monkeypatch, keys, rectified_image=None):
     monkeypatch.setattr(keyboard_api.Path, 'mkdir', lambda self, **kwargs: None)
     monkeypatch.setattr(keyboard_api, '_write_asset', lambda path, image: None)
     monkeypatch.setattr(keyboard_api, 'draw_corners', lambda image, points: image)
-    monkeypatch.setattr(keyboard_api, 'ContourKeyDetector', lambda: SimpleNamespace(detect=lambda image: keys))
-    monkeypatch.setattr(keyboard_api, 'cluster_rows', lambda found: [found[:4], found[4:]] if len(found) >= 8 else [])
-    monkeypatch.setattr(keyboard_api, 'geometry_defects', lambda rows: [])
-    monkeypatch.setattr(keyboard_api, 'project_defects_to_source', lambda defects, matrix: defects)
+    def detect(image):
+        if rectified_image is not None:
+            assert image is rectified_image
+        return keys
+    monkeypatch.setattr(keyboard_api, 'detect_keys', detect)
     monkeypatch.setattr(keyboard_api, 'draw_grid_debug', lambda image, rows: image)
     monkeypatch.setattr(keyboard_api, 'correct_perspective', lambda image, points, **_kwargs: SimpleNamespace(
         image=image, transform_matrix=np.eye(3),
@@ -217,10 +219,14 @@ def test_analyze_reuses_shared_localizer_warp_without_changing_contract(monkeypa
 
 
 def test_analyze_completed_response_has_loadable_public_asset_routes_and_measured_timings(monkeypatch):
-    _prepare_analyze(monkeypatch, [object() for _ in range(8)])
+    _prepare_analyze(monkeypatch, [KeyCandidate(x, y, 8, 8, 0, .9) for y in (12, 32) for x in (5, 20, 35, 50, 65)])
     response = keyboard_api.analyze(_png_bytes())
     base = f"/api/keyboard-inspections/{response['inspectionId']}/assets/"
     assert response['status'] == 'completed'
+    assert len(response['keyStates']) == response['keyboard']['keysDetected'] == 10
+    assert response['keyStates'][0]['state'] == 'key_detected'
+    assert response['keyStates'][0]['bbox'] == {'x1': 5, 'y1': 12, 'x2': 13, 'y2': 20, 'coordinateSpace': 'source'}
+    _validate_result(response)
     assert response['localization']['status'] == 'detected'
     assert response['keyboard']['detected'] is True
     assert response['sourceImage']['url'] == base + 'source.png'
@@ -230,3 +236,31 @@ def test_analyze_completed_response_has_loadable_public_asset_routes_and_measure
     assert all(response['processing'][field] > 0 for field in (
         'preprocessingMs', 'inferenceMs', 'postprocessingMs', 'totalMs'))
     _validate_result(response)
+
+
+def test_sparse_stage1_detections_are_projected_even_when_grid_is_rejected(monkeypatch):
+    rectified = np.zeros((40, 60, 3), np.uint8)
+    key = KeyCandidate(2, 4, 8, 6, 0, .92)
+    transform = np.diag([.5, .5, 1.])
+    _prepare_analyze(monkeypatch, [key], rectified, transform)
+    response = keyboard_api.analyze(_png_bytes())
+    _validate_result(response)
+    assert response['status'] == 'insufficient_evidence'
+    assert response['defects'] == []
+    assert response['keyStates'] == [{
+        'state': 'key_detected', 'confidence': .92, 'row': None, 'column': None,
+        'bbox': {'x1': 4, 'y1': 8, 'x2': 20, 'y2': 20, 'coordinateSpace': 'source'},
+    }]
+
+
+def test_missing_key_detector_preserves_rectification(monkeypatch, tmp_path):
+    _prepare_analyze(monkeypatch, [])
+    from keyboard_vision.key_detector import detect_keys
+    monkeypatch.setattr(keyboard_api, 'detect_keys', detect_keys)
+    monkeypatch.setenv('KEYBOARD_KEY_WEIGHTS', str(tmp_path / 'absent.pt'))
+    response = keyboard_api.analyze(_png_bytes())
+    _validate_result(response)
+    assert response['status'] == 'insufficient_evidence'
+    assert response['assets']['rectifiedKeyboardImage']
+    assert response['keyStates'] == []
+    assert 'weights' in response['summary']['reasons'][0]

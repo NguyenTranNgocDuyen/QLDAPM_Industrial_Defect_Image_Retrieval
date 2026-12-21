@@ -15,8 +15,9 @@ Quy ước góc, ảnh nắn/debug, confidence và fallback của Model 1 đư�
 - **Cô lập dịch vụ:** Chạy worker Python riêng biệt tại cổng 8001, cách ly hoàn toàn tài nguyên và logic với worker điện thoại (cổng 8000).
 - **Kiến trúc Hybrid 5 tầng:** Kết hợp Deep Learning (YOLO11n) nhận diện phím & hư hại bề mặt + OpenCV/Hungarian Matching phân tích cấu trúc lưới hình học + Crop OCR (EasyOCR) & Rule Engine kiểm tra vị trí ký tự.
 - **Tiến trình mô hình:**
-  - *Baseline hiện tại:* OpenCV Contour Baseline (`ContourKeyboardLocalizer`, `ContourKeyDetector`) phân tích lưới hình học suy ra `missing_key`, `shifted_key`, `tilted_key`.
-  - *Mô hình Deep Learning Stage 1:* YOLO11n Key Detector đã hoàn thành huấn luyện (đạt **Recall 98.4%**, **mAP50 98.9%**, checkpoint tại `image-processing/models/keyboard_yolo11n_keys_v1.pt`).
+  - *Runtime hiện tại:* Model 1 nắn vùng bàn phím. YOLO Stage 1 phát hiện lớp `key` trên ảnh đã nắn. Worker chiếu các khung về ảnh gốc để vẽ overlay và trả `keyStates`. Trạng thái `key_detected` chỉ xác nhận sự hiện diện của phím. Chỉ số hàng/cột đếm từ 0 theo các phím quan sát được. Khi lưới bị từ chối, các chỉ số này là `null` và kết quả là `insufficient_evidence`.
+  - *Cấu hình Stage 1:* Cài `python -m pip install -r requirements-yolo.txt` trong thư mục `image-processing` của môi trường worker. Đặt checkpoint tại `image-processing/models/keyboard_yolo11n_keys_v1.pt` hoặc chỉ định đường dẫn qua `KEYBOARD_KEY_WEIGHTS`. SHA-256 của bản đã kiểm tra là `9958d280be848ccbc1672b303bb1782557815ee9dec3ad166b0040adfd4f9624`. Model 1 dùng checkpoint riêng qua `KEYBOARD_QUAD_WEIGHTS`. Khởi động lại worker sau khi đổi trọng số.
+  - *Suy luận phím thiếu:* Worker chỉ báo `missing_key` khi lưới đạt kiểm tra và khoảng trống giữa hai phím tương tự xấp xỉ hai bước phím. Sai vị trí ký tự và hư hại bề mặt cần các bước phân loại riêng.
   - *Mô hình Stage 2:* YOLO 3-class (`key_ok`, `key_damaged`, `key_missing`) kết hợp công cụ gán nhãn bán tự động `Keyboard Annotation Studio` (Port 5050).
 
 ---

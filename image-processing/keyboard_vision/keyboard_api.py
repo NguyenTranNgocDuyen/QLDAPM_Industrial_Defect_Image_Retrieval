@@ -16,7 +16,8 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .config import CONFIG
-from .pipeline import ContourKeyDetector, cluster_rows, draw_grid_debug, geometry_defects, quality
+from .key_detector import detect_keys, stage1_weights
+from .pipeline import cluster_rows, draw_grid_debug, geometry_defects, quality, validate_grid
 from .quad_localizer import project_defects_to_source
 from .yolo_quad_localizer import make_localizer, quad_localizer_state
 from shared_vision.perspective import PerspectiveCorrectionError, correct_perspective, draw_corners
@@ -34,7 +35,7 @@ def model_state():
     weights = os.environ.get('KEYBOARD_DEFECT_WEIGHTS')
     return {
         'keyboardQuadLocalizer': quad_localizer_state(),
-        'keyDetector': 'opencv_contour_baseline',
+        'keyDetector': 'yolo_stage1_weights_present' if stage1_weights().is_file() else 'yolo_stage1_weights_missing',
         'keyboardDefectDetector': 'not_configured' if not weights else ('weights_present_not_loaded' if Path(weights).is_file() else 'weights_missing'),
         'specificDefectLabels': 'geometry_heuristic_only',
     }
@@ -88,7 +89,7 @@ def _keyboard_payload(localization, image_quality, rows=0, keys=0, layout='unkno
 
 
 def result(inspection_id, image, status='insufficient_evidence', reasons=None, keyboard=None,
-           defects=None, assets=None, elapsed=0, localization=None, processing=None):
+           defects=None, assets=None, elapsed=0, localization=None, processing=None, key_states=None):
     h, w = image.shape[:2]
     reasons = reasons or []
     localization = localization or {
@@ -112,6 +113,7 @@ def result(inspection_id, image, status='insufficient_evidence', reasons=None, k
         'sourceImage': {'url': f'{base}/source.png', 'width': w, 'height': h, 'coordinateSpace': 'source'},
         'displayImage': {'url': f'{base}/annotated.png', 'width': w, 'height': h, 'coordinateSpace': 'source'},
         'localization': localization, 'keyboard': keyboard, 'defects': defects,
+        'keyStates': key_states or [],
         'summary': {'defectCount': len(defects), 'needsReview': status != 'completed', 'reasons': reasons},
         'processing': {**timing, 'totalMs': round(elapsed, 2)},
         'assets': assets,
@@ -210,38 +212,43 @@ def analyze(body):
         'keyGridDebugImage': None,
     }
     stage_started_inference = time.perf_counter()
-    keys = ContourKeyDetector().detect(roi)
+    try:
+        keys = detect_keys(roi)
+    except FileNotFoundError:
+        timings['inferenceMs'] += (time.perf_counter() - stage_started_inference) * 1000
+        _write_asset(folder / 'annotated.png', debug)
+        return result(inspection_id, image, reasons=['Stage 1 key detector weights are missing.'],
+                      keyboard=_keyboard_payload(localization, image_quality), localization=localization,
+                      assets=rectified_assets, processing=timings, elapsed=(time.perf_counter() - started) * 1000)
+
     rows = cluster_rows(keys)
     timings['inferenceMs'] += (time.perf_counter() - stage_started_inference) * 1000
-    if len(keys) < 8 or len(rows) < 2:
-        stage_started = time.perf_counter()
-        _write_asset(folder / 'annotated.png', image)
-        keyboard = _keyboard_payload(localization, image_quality, rows=len(rows), keys=len(keys))
-        reasons = ['Not enough reliable key-grid evidence was found.']
-        timings['postprocessingMs'] += (time.perf_counter() - stage_started) * 1000
-        return result(inspection_id, image, reasons=reasons, keyboard=keyboard,
-                      elapsed=(time.perf_counter() - started) * 1000,
-                      localization=localization, processing=timings,
-                      assets=rectified_assets)
-
     stage_started = time.perf_counter()
-    defects = project_defects_to_source(geometry_defects(rows), transform_matrix)
-    annotated = draw_corners(image, quad.corners)
+    valid, reasons, _ = validate_grid(rows)
+    observed = [
+        {'state': 'key_detected', 'row': key.row if valid else None, 'column': key.column if valid else None,
+         'confidence': key.confidence, 'bbox': {'x1': key.x, 'y1': key.y, 'x2': key.x + key.w, 'y2': key.y + key.h}}
+        for row in rows for key in row
+    ]
+    key_states = project_defects_to_source(observed, transform_matrix)
+    annotated = debug.copy()
+    for key in key_states:
+        box = key['bbox']
+        cv2.rectangle(annotated, (box['x1'], box['y1']), (box['x2'], box['y2']), (0, 200, 0), 1)
+    if keys:
+        _write_asset(folder / 'key_grid_debug.png', draw_grid_debug(roi, rows))
+        rectified_assets['keyGridDebugImage'] = public_asset_url(inspection_id, 'key_grid_debug.png')
+    defects = project_defects_to_source(geometry_defects(rows), transform_matrix) if valid else []
     for defect in defects:
         box = defect['bbox']
         cv2.rectangle(annotated, (box['x1'], box['y1']), (box['x2'], box['y2']), (0, 0, 255), 2)
     _write_asset(folder / 'annotated.png', annotated)
-    _write_asset(folder / 'key_grid_debug.png', draw_grid_debug(roi, rows))
-    keyboard = _keyboard_payload(localization, image_quality, rows=len(rows), keys=len(keys), layout='custom')
-    assets = {
-        'annotatedImage': public_asset_url(inspection_id, 'annotated.png'),
-        'rectifiedKeyboardImage': rectified_url,
-        'localizationDebugImage': public_asset_url(inspection_id, 'localization_debug.png'),
-        'keyGridDebugImage': public_asset_url(inspection_id, 'key_grid_debug.png'),
-    }
+    keyboard = _keyboard_payload(localization, image_quality, rows=len(rows), keys=len(keys),
+                                 layout='custom' if valid else 'unknown')
     timings['postprocessingMs'] += (time.perf_counter() - stage_started) * 1000
-    return result(inspection_id, image, 'completed', keyboard=keyboard, defects=defects,
-                  assets=assets, elapsed=(time.perf_counter() - started) * 1000,
+    return result(inspection_id, image, 'completed' if valid else 'insufficient_evidence',
+                  reasons=reasons, keyboard=keyboard, defects=defects, key_states=key_states,
+                  assets=rectified_assets, elapsed=(time.perf_counter() - started) * 1000,
                   localization=localization, processing=timings)
 
 

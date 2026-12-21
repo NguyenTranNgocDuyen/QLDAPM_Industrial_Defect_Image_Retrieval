@@ -574,6 +574,57 @@
           }
         }
       ]
+    },
+    "keyStates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "state",
+          "confidence",
+          "row",
+          "column",
+          "bbox"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "key_ok",
+              "key_damaged",
+              "key_missing",
+              "key_detected"
+            ]
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "row": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "column": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "keyLabel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bbox": {
+            "$ref": "#/$defs/bbox"
+          }
+        }
+      },
+      "description": "Stage 1 reports visible keycaps as key_detected; it does not assess surface damage. Boxes are in source-image pixels; row and column are observed grid indices."
     }
   },
   "$defs": {

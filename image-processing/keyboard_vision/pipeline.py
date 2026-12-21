@@ -165,6 +165,21 @@ def infer_geometry_defects(rows, origin=(0, 0)):
     valid, reasons, _ = validate_grid(rows)
     return ([] if not valid else geometry_defects(rows, origin)), reasons
 
+def key_states(rows, origin=(0, 0)):
+    """Create states for detected keycaps only when the grid is credible.
+
+    This baseline emits key_ok from observed keycaps. key_missing is inferred
+    separately from geometry_defects; key_damaged requires a configured model.
+    """
+    valid, _, _ = validate_grid(rows)
+    if not valid:
+        return []
+
+    states = []
+    for row in rows:
+        for key in row:
+            states.append(_key_state("key_ok", key, origin))
+    return states
 
 def geometry_defects(rows, origin=(0, 0)):
     defects = []
@@ -209,6 +224,21 @@ def draw_grid_debug(image, rows):
             cv2.putText(debug, f"{key.row}:{key.column}", (key.x, max(12, key.y - 3)), cv2.FONT_HERSHEY_SIMPLEX, .35, (0, 180, 255), 1)
     return debug
 
+def _key_state(state, key, origin):
+    return {
+        "state": state,
+        "confidence": round(key.confidence, 2),
+        "row": key.row,
+        "column": key.column,
+        "keyLabel": None,
+        "bbox": {
+            "x1": key.x + origin[0],
+            "y1": key.y + origin[1],
+            "x2": key.x + key.w + origin[0],
+            "y2": key.y + key.h + origin[1],
+            "coordinateSpace": "source"
+        }
+    }
 
 def _defect(kind, key, reason, origin):
     return {'id': f'{kind}-{key.row}-{key.column}', 'type': kind, 'severity': 'moderate' if kind == 'missing_key' else 'minor',

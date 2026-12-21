@@ -2,7 +2,8 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import numpy as np
-from keyboard_vision.pipeline import KeyCandidate, cluster_rows, draw_grid_debug, geometry_defects, infer_geometry_defects, quality, validate_grid
+from keyboard_vision.pipeline import KeyCandidate, cluster_rows, key_states, draw_grid_debug, geometry_defects, infer_geometry_defects, quality, validate_grid
+from keyboard_vision.keyboard_api import _source_states, result
 from keyboard_vision.perspective import KeyboardPerspectiveError, detect_and_rectify, key_cluster_quadrilateral_proposals, order_corners, rectify_from_corners, rectify_from_key_clusters, rectified_bbox_to_source
 
 def test_perspective_orders_and_rectifies_a_quad():
@@ -123,3 +124,41 @@ def test_single_regular_slot_gap_is_reported_as_missing_key():
     # The missing bbox must occupy the empty slot, not overlap its left neighbour.
     assert found[0]['bbox']['x1'] == 120
     assert found[0]['bbox']['x2'] == 150
+
+def test_regular_grid_creates_key_ok_states():
+    keys = []
+    for y in (10, 50, 90):
+        keys.extend(
+            KeyCandidate(x, y, 30, 30, 0, .8)
+            for x in (0, 40, 80, 120, 160)
+        )
+
+    states = key_states(cluster_rows(keys))
+
+    assert len(states) == 15
+    assert all(state["state"] == "key_ok" for state in states)
+    assert all(state["bbox"]["coordinateSpace"] == "source" for state in states)
+    assert states[0]["row"] == 0
+    assert states[0]["column"] == 0
+    assert states[0]["confidence"] == .8
+
+def test_source_states_include_missing_slot_and_source_coordinates():
+    row_a = [KeyCandidate(x, 10, 30, 30, 0, .8) for x in (0, 40, 80, 160, 200)]
+    row_b = [KeyCandidate(x, 60, 30, 30, 0, .8) for x in (0, 40, 80, 120, 160)]
+    rows = cluster_rows(row_a + row_b)
+    defects, _ = infer_geometry_defects(rows)
+    identity = np.eye(3, dtype=np.float32)
+    for defect in defects:
+        defect['bbox'] = rectified_bbox_to_source(defect['bbox'], identity)
+
+    states = _source_states(rows, defects, identity)
+
+    missing = [state for state in states if state['state'] == 'key_missing']
+    assert len(missing) == 1
+    assert missing[0]['bbox']['x1'] == 120
+    assert all(state['bbox']['coordinateSpace'] == 'source' for state in states)
+
+def test_every_worker_result_contains_key_states():
+    image = np.full((40, 60, 3), 128, dtype=np.uint8)
+    payload = result('00000000-0000-0000-0000-000000000000', image)
+    assert payload['keyStates'] == []

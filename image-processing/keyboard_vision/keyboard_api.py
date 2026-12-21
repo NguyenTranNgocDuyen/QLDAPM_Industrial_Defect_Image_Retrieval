@@ -7,7 +7,7 @@ import cv2, numpy as np
 from io import BytesIO
 from PIL import Image, ImageOps
 from .config import CONFIG
-from .pipeline import ContourKeyDetector, cluster_rows, draw_grid_debug, infer_geometry_defects, quality, validate_grid
+from .pipeline import ContourKeyDetector, cluster_rows, draw_grid_debug, infer_geometry_defects, key_states, quality, validate_grid
 from .perspective import KeyboardPerspectiveError, detect_and_rectify, rectify_from_key_clusters, rectified_bbox_to_source
 ROOT=Path(os.environ.get('KEYBOARD_OUTPUT_DIR', Path(__file__).resolve().parents[1] / 'outputs' / 'keyboard-inspections'))
 def model_state():
@@ -18,10 +18,22 @@ class Server(ThreadingHTTPServer):
     def server_bind(self):
         if os.name=='nt': self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
         super().server_bind()
-def result(inspection_id, image, status='insufficient_evidence', reasons=None, keyboard=None, defects=None, assets=None, elapsed=0):
+def result(inspection_id, image, status='insufficient_evidence', reasons=None, keyboard=None, defects=None, key_states_result=None, assets=None, elapsed=0):
     h,w=image.shape[:2]; reasons=reasons or []; keyboard=keyboard or {'detected':False,'confidence':0.0,'layoutType':'unknown','rowsDetected':0,'keysExpected':None,'keysDetected':0,'referenceMode':'none','quality':quality(image)}
     defects=defects or []
-    return {'inspectionId':inspection_id,'success':status!='processing_error','status':status,'hasDefect':bool(defects) if status=='completed' else False,'sourceImage':{'url':f'/api/keyboard-assets/{inspection_id}/source.png','width':w,'height':h,'coordinateSpace':'source'},'displayImage':{'url':f'/api/keyboard-assets/{inspection_id}/annotated.png','width':w,'height':h,'coordinateSpace':'processed'},'keyboard':keyboard,'defects':defects,'summary':{'defectCount':len(defects),'needsReview':status!='completed','reasons':reasons},'processing':{'preprocessingMs':0,'inferenceMs':0,'postprocessingMs':0,'totalMs':round(elapsed,2)},'assets':assets or {'annotatedImage':f'/api/keyboard-assets/{inspection_id}/annotated.png','rectifiedKeyboardImage':None,'keyGridDebugImage':None}}
+    return {'inspectionId':inspection_id,'success':status!='processing_error','status':status,'hasDefect':bool(defects) if status=='completed' else False,'sourceImage':{'url':f'/api/keyboard-assets/{inspection_id}/source.png','width':w,'height':h,'coordinateSpace':'source'},'displayImage':{'url':f'/api/keyboard-assets/{inspection_id}/annotated.png','width':w,'height':h,'coordinateSpace':'processed'},'keyboard':keyboard,'defects':defects,'keyStates':key_states_result or [],'summary':{'defectCount':len(defects),'needsReview':status!='completed','reasons':reasons},'processing':{'preprocessingMs':0,'inferenceMs':0,'postprocessingMs':0,'totalMs':round(elapsed,2)},'assets':assets or {'annotatedImage':f'/api/keyboard-assets/{inspection_id}/annotated.png','rectifiedKeyboardImage':None,'keyGridDebugImage':None}}
+
+def _source_states(rows, defects, inverse_matrix):
+    """Return every state in source-image coordinates, including empty slots."""
+    states = key_states(rows)
+    for state in states:
+        state['bbox'] = rectified_bbox_to_source(state['bbox'], inverse_matrix)
+    for defect in defects:
+        if defect['type'] == 'missing_key':
+            states.append({'state':'key_missing','confidence':defect['confidence'],
+                           'row':defect['row'],'column':defect['column'],
+                           'keyLabel':defect['keyLabel'],'bbox':defect['bbox']})
+    return states
 def decode_keyboard_image(body):
     """Decode locally so this worker never imports phone-damage code."""
     try:
@@ -66,6 +78,7 @@ def analyze(body):
         cv2.imwrite(str(folder/'annotated.png'),image); return result(iid,image,reasons=grid_reasons,keyboard={'detected':True,'confidence':confidence,'layoutType':'unknown','rowsDetected':len(rows),'keysExpected':None,'keysDetected':len(keys),'referenceMode':'none','quality':q},elapsed=(time.perf_counter()-started)*1000)
     defects, _=infer_geometry_defects(rows, origin)
     for defect in defects: defect['bbox']=rectified_bbox_to_source(defect['bbox'], perspective.inverse_matrix)
+    states=_source_states(rows, defects, perspective.inverse_matrix)
     annotated=image.copy()
     for d in defects:
         b=d['bbox']
@@ -73,7 +86,7 @@ def analyze(body):
     cv2.imwrite(str(folder/'annotated.png'),annotated); cv2.imwrite(str(folder/'rectified.png'),roi); cv2.imwrite(str(folder/'key_grid_debug.png'),draw_grid_debug(roi,rows))
     q['perspectiveScore']=round(perspective.score,2)
     keyboard={'detected':True,'confidence':round(confidence,2),'layoutType':'custom','rowsDetected':len(rows),'keysExpected':None,'keysDetected':len(keys),'referenceMode':'none','quality':q}
-    return result(iid,image,'completed',keyboard=keyboard,defects=defects,assets={'annotatedImage':f'/api/keyboard-assets/{iid}/annotated.png','rectifiedKeyboardImage':f'/api/keyboard-assets/{iid}/rectified.png','keyGridDebugImage':f'/api/keyboard-assets/{iid}/key_grid_debug.png'},elapsed=(time.perf_counter()-started)*1000)
+    return result(iid,image,'completed',keyboard=keyboard,defects=defects,key_states_result=states,assets={'annotatedImage':f'/api/keyboard-assets/{iid}/annotated.png','rectifiedKeyboardImage':f'/api/keyboard-assets/{iid}/rectified.png','keyGridDebugImage':f'/api/keyboard-assets/{iid}/key_grid_debug.png'},elapsed=(time.perf_counter()-started)*1000)
 def handler():
  class H(BaseHTTPRequestHandler):
   def json(self,code,value):

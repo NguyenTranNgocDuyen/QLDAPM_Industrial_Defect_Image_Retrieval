@@ -117,6 +117,9 @@
             "labeled_reference"
           ]
         },
+        "positionCheck": {
+          "$ref": "#/$defs/positionCheck"
+        },
         "quality": {
           "type": "object",
           "required": [
@@ -144,6 +147,12 @@
               "type": "number"
             },
             "reasons": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "warnings": {
               "type": "array",
               "items": {
                 "type": "string"
@@ -198,6 +207,9 @@
               "string",
               "null"
             ]
+          },
+          "observedKeyLabel": {
+            "$ref": "#/$defs/keyLabel"
           },
           "row": {
             "type": [
@@ -306,6 +318,59 @@
             "null"
           ],
           "description": "Corner-debug source image URL, or null if unavailable."
+        },
+        "keyPositionDebugImage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Model 3 key-position state overlay image URL, or null if unavailable."
+        },
+        "unreadKeyCrops": {
+          "type": "array",
+          "maxItems": 66,
+          "items": {
+            "type": "object",
+            "required": [
+              "keyLabel",
+              "views"
+            ],
+            "properties": {
+              "keyLabel": {
+                "$ref": "#/$defs/keyLabel"
+              },
+              "views": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 6,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "stage",
+                    "url"
+                  ],
+                  "properties": {
+                    "stage": {
+                      "enum": [
+                        "crop",
+                        "filtered",
+                        "mask",
+                        "filtered_mask",
+                        "local",
+                        "local_mask",
+                        "contrast",
+                        "glyph",
+                        "contrast_glyph"
+                      ]
+                    },
+                    "url": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "description": "All non-null URLs use the public backend route /api/keyboard-inspections/{inspectionId}/assets/{filename}."
@@ -577,6 +642,143 @@
     }
   },
   "$defs": {
+    "keyLabel": {
+      "enum": [
+        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+        "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+        "-", "=", "[", "]", ";", "'", ",", ".", "/",
+        "Grave", "Backslash", "Tab", "Caps Lock", "Enter",
+        "Left Shift", "Right Shift", "Shift", "Backspace", "Esc",
+        "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"
+      ]
+    },
+    "positionCheck": {
+      "type": "object",
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "ansi_qwerty"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "slots": {
+                "minItems": 26,
+                "maxItems": 26
+              },
+              "checkedKeys": {
+                "maximum": 26
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "ansi_qwerty_53"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "slots": {
+                "minItems": 53,
+                "maxItems": 53
+              },
+              "checkedKeys": {
+                "maximum": 53
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "ansi_qwerty_66"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "slots": {
+                "minItems": 66,
+                "maxItems": 66
+              },
+              "checkedKeys": {
+                "maximum": 66
+              }
+            }
+          }
+        }
+      ],
+      "required": [
+        "profile",
+        "status",
+        "checkedKeys"
+      ],
+      "properties": {
+        "profile": {
+          "enum": [
+            "ansi_qwerty",
+            "ansi_qwerty_53",
+            "ansi_qwerty_66"
+          ]
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "partial",
+            "insufficient_evidence"
+          ]
+        },
+        "checkedKeys": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 66
+        },
+        "legendCase": {
+          "enum": [
+            "upper",
+            "lower",
+            "uncertain"
+          ]
+        },
+        "slots": {
+          "type": "array",
+          "minItems": 26,
+          "maxItems": 66,
+          "items": {
+            "type": "object",
+            "required": [
+              "keyLabel",
+              "state"
+            ],
+            "properties": {
+              "keyLabel": {
+                "$ref": "#/$defs/keyLabel"
+              },
+              "observedKeyLabel": {
+                "$ref": "#/$defs/keyLabel"
+              },
+              "state": {
+                "enum": [
+                  "read",
+                  "unread",
+                  "wrong_keycap",
+                  "unmatched"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "corner": {
       "type": "object",
       "additionalProperties": false,
@@ -738,18 +940,58 @@
         "properties": {
           "success": {
             "const": true
-          },
-          "summary": {
+          }
+        },
+        "anyOf": [
+          {
             "properties": {
-              "needsReview": {
-                "const": false
+              "summary": {
+                "properties": {
+                  "needsReview": {
+                    "const": false
+                  }
+                },
+                "required": [
+                  "needsReview"
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "keyboard": {
+                "properties": {
+                  "positionCheck": {
+                    "properties": {
+                      "status": {
+                        "const": "partial"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ]
+                  }
+                },
+                "required": [
+                  "positionCheck"
+                ]
+              },
+              "summary": {
+                "properties": {
+                  "needsReview": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "needsReview"
+                ]
               }
             },
             "required": [
-              "needsReview"
+              "keyboard"
             ]
           }
-        }
+        ]
       }
     },
     {

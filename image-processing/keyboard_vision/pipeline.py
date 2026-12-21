@@ -13,6 +13,7 @@ from .config import CONFIG
 class KeyCandidate:
     x: int; y: int; w: int; h: int; angle: float; confidence: float
     row: int | None = None; column: int | None = None
+    status: str = 'ok'
 
     @property
     def center(self): return (self.x + self.w / 2, self.y + self.h / 2)
@@ -24,6 +25,27 @@ class KeyboardLocalizer(Protocol):
 
 class KeyDetector(Protocol):
     def detect(self, image: np.ndarray) -> list[KeyCandidate]: ...
+
+
+@dataclass(frozen=True)
+class RectifiedKeyboard:
+    image: np.ndarray
+    confidence: float
+    rectified_to_source: np.ndarray
+
+
+class RectifiedKeyboardLocalizer(Protocol):
+    def localize(self, image: np.ndarray) -> RectifiedKeyboard | None: ...
+
+
+class ContourFrameLocalizer:
+    """Adapt the current crop-only baseline to the perspective handoff."""
+
+    def localize(self, image: np.ndarray) -> RectifiedKeyboard | None:
+        roi, confidence, (x, y) = ContourKeyboardLocalizer().localize(image)
+        if roi is None:
+            return None
+        return RectifiedKeyboard(roi, confidence, np.array([[1, 0, x], [0, 1, y], [0, 0, 1]], dtype=float))
 
 
 class ContourKeyboardLocalizer:
@@ -43,6 +65,29 @@ class ContourKeyboardLocalizer:
 
 
 class ContourKeyDetector:
+    def detect_key_faces(self, image, *, low_contrast=False):
+        """Find key faces with local thresholding, including low-contrast caps with thin gaps."""
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        smooth = cv2.GaussianBlur(gray, (3, 3), 0)
+        if low_contrast:
+            window, offset = 81, 0
+            operation, kernel, retrieval = cv2.MORPH_OPEN, 5, cv2.RETR_LIST
+        else:
+            window, offset = 61, -10
+            operation, kernel, retrieval = cv2.MORPH_CLOSE, 3, cv2.RETR_EXTERNAL
+        mask = cv2.adaptiveThreshold(smooth, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                     cv2.THRESH_BINARY, window, offset)
+        mask = cv2.morphologyEx(mask, operation, np.ones((kernel, kernel), np.uint8))
+        contours, _ = cv2.findContours(mask, retrieval, cv2.CHAIN_APPROX_SIMPLE)
+        faces = []
+        for contour in contours:
+            x, y, w, h = cv2.boundingRect(contour)
+            area = w * h
+            if (220 <= area <= 0.05 * gray.size and min(w, h) >= 10 and 0.52 <= w / h <= 4
+                    and cv2.contourArea(contour) >= 0.55 * area):
+                faces.append(KeyCandidate(x, y, w, h, 0, 0.6))
+        return faces
+
     def detect(self, image):
         gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         binary = cv2.adaptiveThreshold(cv2.GaussianBlur(gray, (5, 5), 0), 255,
@@ -116,11 +161,24 @@ def _defect(kind, key, reason, origin):
                      'y2': key.y + key.h + origin[1], 'coordinateSpace': 'source'}, 'reason': reason}
 
 
-def quality(image):
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY); blur = float(cv2.Laplacian(gray, cv2.CV_64F).var()); brightness = float(gray.mean())
-    clip = float(((gray < 5) | (gray > 250)).mean()); reasons = []
-    if blur < CONFIG['quality']['min_blur']: reasons.append('Ảnh bị mờ, không đủ bằng chứng để kết luận.')
-    if not CONFIG['quality']['min_brightness'] <= brightness <= CONFIG['quality']['max_brightness'] or clip > CONFIG['quality']['max_clipping_ratio']:
-        reasons.append('Ảnh quá tối/sáng hoặc bị cháy sáng.')
-    return {'status': 'acceptable' if not reasons else 'needs_review', 'blurScore': round(blur, 2),
-            'brightnessScore': round(brightness, 2), 'perspectiveScore': 0.0, 'reasons': reasons}
+def quality(image, *, brightness_advisory=False):
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+    blur = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    brightness = float(gray.mean())
+    clip = float(((gray < 5) | (gray > 250)).mean())
+    limits = CONFIG['quality']
+    reasons = []
+    warnings = []
+    if blur < limits['min_blur']:
+        reasons.append('Ảnh bị mờ, không đủ bằng chứng để kết luận.')
+    if (not limits['min_brightness'] <= brightness <= limits['max_brightness']
+            or clip > limits['max_clipping_ratio']):
+        if brightness_advisory:
+            warnings.append('Độ sáng toàn ảnh nằm ngoài khoảng khuyến nghị.')
+        else:
+            reasons.append('Ảnh quá tối/sáng hoặc bị cháy sáng.')
+    result = {'status': 'acceptable' if not reasons else 'needs_review', 'blurScore': round(blur, 2),
+              'brightnessScore': round(brightness, 2), 'perspectiveScore': 0.0, 'reasons': reasons}
+    if warnings:
+        result['warnings'] = warnings
+    return result

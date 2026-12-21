@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kiểm tra vị trí phím • Model 3</title>
+  <link rel="stylesheet" href="/demo.css">
+  <script src="/demo.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="page-header">
+      <div>
+        <p class="model-name">MODEL 3 · US ANSI QWERTY</p>
+        <h1>Kiểm tra vị trí phím</h1>
+      </div>
+      <p class="worker-state" id="worker-state" role="status">Đang kết nối</p>
+    </header>
+
+    <div class="workspace">
+      <aside class="controls">
+        <h2>Ảnh kiểm thử</h2>
+        <div class="sample-list" id="samples">
+          <button type="button" data-sample="normal" aria-pressed="true">
+            <span>Bàn phím đúng</span><small>Đáp án · 0 phím sai</small>
+          </button>
+          <button type="button" data-sample="swapped" aria-pressed="false">
+            <span>Đổi chỗ 4 cặp phím</span><small>Đáp án · 8 phím sai</small>
+          </button>
+          <button type="button" data-sample="four-rows" aria-pressed="false">
+            <span>Đổi phím trên 4 hàng</span><small>2 ↔ 3 · [ ↔ ] · Tab ↔ Enter</small>
+          </button>
+          <button type="button" data-sample="function-row" aria-pressed="false">
+            <span>Đổi phím hàng F</span><small>F2 ↔ F4 · F9 ↔ F12</small>
+          </button>
+          <button type="button" data-sample="blurred" aria-pressed="false">
+            <span>Ảnh bị mờ</span><small>Đáp án · Cần kiểm tra lại</small>
+          </button>
+        </div>
+        <div class="random-generator">
+          <label for="swap-count">Số cặp đổi chỗ</label>
+          <input type="number" id="swap-count" min="1" max="13" value="4" required>
+          <button type="button" id="randomize">Đổi phím ngẫu nhiên</button>
+        </div>
+        <label class="upload" for="image-file">Hoặc chọn ảnh của bạn
+          <input id="image-file" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp">
+        </label>
+        <p class="input-help">JPG, PNG hoặc WebP, tối đa 25 MB. Chụp từ trên xuống, đủ sáng và thấy đủ các hàng phím muốn kiểm tra.</p>
+        <label class="scope">Phạm vi kiểm tra
+          <select id="scope"><option value="26">26 phím chữ</option><option value="53" selected>4 hàng · 53 phím</option><option value="66">5 hàng · 66 phím (Esc–F12)</option></select>
+        </label>
+        <button class="analyze-button" id="analyze" type="button" disabled>Kiểm tra ảnh</button>
+        <p class="error" id="error" role="alert" hidden></p>
+      </aside>
+
+      <section class="inspection" aria-label="Ảnh và kết quả">
+        <div class="viewer">
+          <div class="viewer-bar">
+            <span id="image-name">Bàn phím đúng</span>
+            <div class="views" aria-label="Chế độ xem ảnh">
+              <button type="button" id="show-source" aria-pressed="true">Ảnh gốc</button>
+              <button type="button" id="show-slots" aria-pressed="false" disabled>Ô phím đã dò</button>
+              <button type="button" id="show-overlay" aria-pressed="false" disabled>Ảnh khoanh lỗi</button>
+              <button type="button" id="show-unread" aria-pressed="false" aria-controls="unread-panel" disabled>Ô vàng</button>
+            </div>
+          </div>
+          <div class="image-surface" id="image-surface">
+            <img id="preview" src="/demo/samples/normal.png" alt="Ảnh bàn phím kiểm thử">
+          </div>
+          <section class="unread-panel" id="unread-panel" aria-label="Ảnh xử lý của ô vàng" hidden>
+            <p id="unread-empty" hidden>Không có ô vàng trong kết quả này.</p>
+            <label for="unread-key" id="unread-picker">Chọn ô màu vàng
+              <select id="unread-key"></select>
+            </label>
+            <p id="unread-unavailable" hidden>Kết quả này chưa có ảnh xử lý. Nếu đang dùng demo cũ, hãy mở demo mới và kiểm tra lại ảnh.</p>
+            <div class="unread-views" id="unread-views"></div>
+          </section>
+        </div>
+
+        <div class="result">
+          <div class="result-header">
+            <h2>Kết quả</h2>
+            <p id="outcome" role="status">Chọn ảnh rồi bấm Kiểm tra ảnh.</p>
+          </div>
+          <dl class="metrics">
+            <div><dt>Phím sai</dt><dd id="wrong-count">—</dd></div>
+            <div><dt>Tìm được ô</dt><dd id="located-count">—</dd></div>
+            <div><dt>Đã đọc</dt><dd id="checked-count">—</dd></div>
+            <div><dt>Thời gian</dt><dd id="elapsed">—</dd></div>
+          </dl>
+          <p id="legend-case" hidden></p>
+          <p id="answer-score" aria-live="polite" hidden></p>
+          <ul id="reasons" class="reasons" hidden></ul>
+          <ul id="quality-warnings" class="quality-warnings" hidden></ul>
+          <section class="key-map" id="key-map" aria-labelledby="key-map-title" hidden>
+            <h3 id="key-map-title">Trạng thái từng ô</h3>
+            <ul class="key-legend">
+              <li data-state="read"><span aria-hidden="true">✓</span>Đọc đúng vị trí</li>
+              <li data-state="unread"><span aria-hidden="true">?</span>Có ô, chưa rõ chữ</li>
+              <li data-state="wrong_keycap"><span aria-hidden="true">×</span>Lắp sai</li>
+              <li data-state="unmatched"><span aria-hidden="true">–</span>Chưa tìm được ô</li>
+            </ul>
+            <div id="key-map-rows" class="key-map-rows"></div>
+          </section>
+          <ul id="defects" class="defects" hidden></ul>
+          <details id="random-answer" hidden>
+            <summary>Xem đáp án ảnh ngẫu nhiên</summary>
+            <p id="answer-letters"></p>
+          </details>
+          <details id="raw" hidden>
+            <summary>Xem phản hồi JSON</summary>
+            <pre id="json"></pre>
+          </details>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

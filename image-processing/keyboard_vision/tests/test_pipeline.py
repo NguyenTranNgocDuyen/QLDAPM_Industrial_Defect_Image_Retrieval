@@ -5,7 +5,11 @@ import numpy as np
 from keyboard_vision.pipeline import KeyCandidate, cluster_rows, draw_grid_debug, geometry_defects, quality
 
 def test_quality_rejects_uniform_blurry_image():
-    assert quality(np.zeros((200,200,3), dtype=np.uint8))['status'] == 'needs_review'
+    image = np.zeros((200, 200, 3), dtype=np.uint8)
+    assert quality(image)['status'] == 'needs_review'
+    advisory = quality(image, brightness_advisory=True)
+    assert advisory['status'] == 'needs_review'
+    assert len(advisory['reasons']) == len(advisory['warnings']) == 1
 
 def test_clusters_rows_and_detects_missing_gap():
     keys=[KeyCandidate(x, 10, 30, 30, 0, .8) for x in (0,40,120,160)]

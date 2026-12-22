@@ -36,6 +36,9 @@ def make_handler(worker):
             self.wfile.write(body)
 
         def do_GET(self):
+            key = os.environ.get('DEFECT_WORKER_KEY')
+            if key and self.headers.get('X-Worker-Key') != key and self.path != '/health':
+                return self.send_error(403)
             path = urlparse(self.path).path
             if path == '/health':
                 return self.send_json(200, dict(status='ready', detector_loaded_in_damage_engine=False,
@@ -57,6 +60,9 @@ def make_handler(worker):
             self.send_json(404, dict(error='not_found'))
 
         def do_POST(self):
+            key = os.environ.get('DEFECT_WORKER_KEY')
+            if key and self.headers.get('X-Worker-Key') != key and self.path != '/health':
+                return self.send_error(403)
             parsed = urlparse(self.path)
             if parsed.path != '/analyze':
                 return self.send_json(404, dict(error='not_found'))

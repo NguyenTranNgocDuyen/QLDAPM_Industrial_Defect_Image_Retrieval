@@ -1,0 +1,582 @@
+{
+  "info": {
+    "name": "Defect • Cửa hàng",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Chọn từng yêu cầu theo vai trò. Dùng môi trường riêng cho password, otp và token."
+  },
+  "variable": [
+    {
+      "key": "base",
+      "value": "http://127.0.0.1:8080/api"
+    },
+    {
+      "key": "store",
+      "value": ""
+    },
+    {
+      "key": "member",
+      "value": ""
+    },
+    {
+      "key": "name",
+      "value": "Minh Anh"
+    },
+    {
+      "key": "storeName",
+      "value": "Cửa hàng thử nghiệm"
+    },
+    {
+      "key": "action",
+      "value": "restore"
+    },
+    {
+      "key": "email",
+      "value": "owner@defect.test"
+    },
+    {
+      "key": "staffEmail",
+      "value": "staff@defect.test"
+    },
+    {
+      "key": "ownerEmail",
+      "value": "owner@defect.test"
+    }
+  ],
+  "item": [
+    {
+      "name": "Kiểm tra dịch vụ",
+      "request": {
+        "url": "{{base}}/health",
+        "method": "GET"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Đăng ký",
+      "request": {
+        "url": "{{base}}/auth/register",
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{name}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));",
+              "if(pm.response.code < 300){pm.environment.set('challenge',pm.response.json().id);}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Xác minh email",
+      "request": {
+        "url": "{{base}}/auth/verify-otp",
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"{{challenge}}\",\n  \"email\": \"{{email}}\",\n  \"code\": \"{{otp}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Đăng nhập",
+      "request": {
+        "url": "{{base}}/auth/login",
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));",
+              "if(pm.response.code < 300){pm.environment.set('token',pm.response.json().token);}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Xem phiên",
+      "request": {
+        "url": "{{base}}/me/store",
+        "method": "GET",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));",
+              "if(pm.response.code < 300){const s=pm.response.json().store;if(s) pm.environment.set('store',s.id);}"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Danh sách cửa hàng",
+      "request": {
+        "url": "{{base}}/platform/stores",
+        "method": "GET",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Khởi tạo cửa hàng",
+      "request": {
+        "url": "{{base}}/platform/stores",
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"{{storeName}}\",\n  \"email\": \"{{ownerEmail}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Thành viên",
+      "request": {
+        "url": "{{base}}/stores/{{store}}/members",
+        "method": "GET",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Thêm nhân viên",
+      "request": {
+        "url": "{{base}}/stores/{{store}}/members",
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{staffEmail}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Thay đổi quyền",
+      "request": {
+        "url": "{{base}}/stores/{{store}}/members/{{member}}",
+        "method": "PATCH",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"action\": \"{{action}}\"\n}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Nhật ký",
+      "request": {
+        "url": "{{base}}/stores/{{store}}/audit",
+        "method": "GET",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tổng quan",
+      "request": {
+        "url": "{{base}}/overview",
+        "method": "GET",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lịch sử điện thoại",
+      "request": {
+        "url": "{{base}}/scans",
+        "method": "GET",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Lịch sử bàn phím",
+      "request": {
+        "url": "{{base}}/keyboard-inspections",
+        "method": "GET",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Kiểm tra điện thoại",
+      "request": {
+        "url": "{{base}}/detections",
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "type": "file",
+              "key": "image",
+              "src": []
+            },
+            {
+              "key": "surface",
+              "value": "front",
+              "type": "text"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Kiểm tra bàn phím",
+      "request": {
+        "url": "{{base}}/keyboard-inspections",
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "type": "file",
+              "key": "image",
+              "src": []
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Đăng xuất",
+      "request": {
+        "url": "{{base}}/auth/logout",
+        "method": "POST",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{token}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Thành công',()=>pm.expect(pm.response.code).to.be.within(200,299));",
+              "if(pm.response.code < 300){pm.environment.unset('token');}"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -9,11 +9,19 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    @ExceptionHandler(KeyboardWorkerException.class)
+    public ResponseEntity<ApiErrorResponse> handleKeyboardWorker(KeyboardWorkerException ex) {
+        log.warn("Keyboard worker returned {}: {}", ex.getStatusCode(), ex.getMessage());
+        return ResponseEntity.status(ex.getStatusCode())
+                .body(new ApiErrorResponse(ex.getErrorCode(), safeMessage(ex, "Keyboard worker request failed.")));
+    }
 
     @ExceptionHandler(ResourceNotFoundException.class)
     public ResponseEntity<ApiErrorResponse> handleNotFound(ResourceNotFoundException ex) {
@@ -26,7 +34,7 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleIllegalArgument(IllegalArgumentException ex) {
         log.warn("Invalid argument: {}", ex.getMessage());
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                .body(new ApiErrorResponse("BAD_REQUEST", ex.getMessage()));
+                .body(new ApiErrorResponse("BAD_REQUEST", safeMessage(ex, "Request is invalid.")));
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)
@@ -34,6 +42,18 @@ public class GlobalExceptionHandler {
         log.warn("Upload size exceeded: {}", ex.getMessage());
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
                 .body(new ApiErrorResponse("PAYLOAD_TOO_LARGE", "File size exceeds the configured maximum limit."));
+    }
+
+    @ExceptionHandler(PayloadTooLargeException.class)
+    public ResponseEntity<ApiErrorResponse> handlePayloadTooLarge(PayloadTooLargeException ex) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                .body(new ApiErrorResponse("PAYLOAD_TOO_LARGE", safeMessage(ex, "Uploaded file is too large.")));
+    }
+
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ResponseEntity<ApiErrorResponse> handleMissingPart(MissingServletRequestPartException ex) {
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .body(new ApiErrorResponse("BAD_REQUEST", "Required upload part is missing."));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -64,6 +84,10 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiErrorResponse> handleGeneral(Exception ex) {
         log.error("Unhandled error: ", ex);
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(new ApiErrorResponse("INTERNAL_SERVER_ERROR", ex.getMessage()));
+                .body(new ApiErrorResponse("INTERNAL_SERVER_ERROR", safeMessage(ex, "Unexpected server error.")));
+    }
+
+    private static String safeMessage(Exception ex, String fallback) {
+        return ex.getMessage() == null || ex.getMessage().isBlank() ? fallback : ex.getMessage();
     }
 }

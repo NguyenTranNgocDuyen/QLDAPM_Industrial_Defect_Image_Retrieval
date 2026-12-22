@@ -1,0 +1,72 @@
+x-service: &service
+  build: .
+  image: defect-nest:local
+  restart: unless-stopped
+x-common: &common
+  INTERNAL_KEY: ${INTERNAL_KEY:?}
+  HOST: 0.0.0.0
+  DB_PORT: 5432
+  IDENTITY_URL: http://identity:3811
+  STORE_URL: http://store:3812
+  INSPECTION_URL: http://inspection:3813
+  PHONE_URL: ${PHONE_URL:-http://host.docker.internal:8000}
+  KEYBOARD_URL: ${KEYBOARD_URL:-http://host.docker.internal:8001}
+services:
+  identity:
+    <<: *service
+    command: ["identity"]
+    environment:
+      <<: *common
+      DB_HOST: identity-db
+      IDENTITY_PASSWORD: ${IDENTITY_PASSWORD:?}
+      OTP_KEY: ${OTP_KEY:?}
+      GOOGLE_SERVER_CLIENT_ID: ${GOOGLE_SERVER_CLIENT_ID:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      BREVO_MAIL_API_KEY: ${BREVO_MAIL_API_KEY:-}
+      BREVO_SENDER_EMAIL: ${BREVO_SENDER_EMAIL:-}
+    depends_on:
+      identity-db: {condition: service_healthy}
+  store:
+    <<: *service
+    command: ["store"]
+    environment:
+      <<: *common
+      DB_HOST: store-db
+      STORE_PASSWORD: ${STORE_PASSWORD:?}
+      KNOWLEDGE_PROVIDER: ${KNOWLEDGE_PROVIDER:-off}
+      KNOWLEDGE_GEMINI_API_KEY: ${KNOWLEDGE_GEMINI_API_KEY:-}
+      KNOWLEDGE_EMBED_MODEL: ${KNOWLEDGE_EMBED_MODEL:-gemini-embedding-2}
+      KNOWLEDGE_GENERATION_MODEL: ${KNOWLEDGE_GENERATION_MODEL:-gemini-3.5-flash-lite}
+      KNOWLEDGE_ENABLE_PGVECTOR: ${KNOWLEDGE_ENABLE_PGVECTOR:-0}
+      KNOWLEDGE_MIN_COSINE: ${KNOWLEDGE_MIN_COSINE:-0.35}
+      KNOWLEDGE_CATALOG_JSON: ${KNOWLEDGE_CATALOG_JSON:-}
+    depends_on:
+      store-db: {condition: service_healthy}
+  inspection:
+    <<: *service
+    command: ["inspection"]
+    environment:
+      <<: *common
+      DB_HOST: inspection-db
+      INSPECTION_PASSWORD: ${INSPECTION_PASSWORD:?}
+      DEFECT_WORKER_KEY: ${DEFECT_WORKER_KEY:?}
+      KAFKA_BROKERS: ${KAFKA_BROKERS:-kafka:19092}
+      KAFKA_SSL: ${KAFKA_SSL:-false}
+      KAFKA_SASL_USERNAME: ${KAFKA_SASL_USERNAME:-}
+      KAFKA_SASL_PASSWORD: ${KAFKA_SASL_PASSWORD:-}
+      NOTIFICATION_KAFKA_TOPIC: ${NOTIFICATION_KAFKA_TOPIC:-defect.notifications.v1}
+      NOTIFICATION_KAFKA_GROUP: ${NOTIFICATION_KAFKA_GROUP:-defect-inspection-inbox-v1}
+      FCM_ENABLED: ${FCM_ENABLED:-false}
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+    depends_on:
+      inspection-db: {condition: service_healthy}
+      kafka-init: {condition: service_completed_successfully}
+  gateway:
+    <<: *service
+    command: ["gateway"]
+    environment:
+      <<: *common
+      WEB_DIR: /web
+    ports: ["127.0.0.1:8080:8080"]
+    volumes: ["../app/build/web:/web:ro"]
+    depends_on: [identity, store, inspection]

@@ -18,8 +18,7 @@ def test_defect_bounding_box_uses_source_coordinates():
     keys=[KeyCandidate(x, 10, 30, 30, 0, .8) for x in (0,40,120,160)]
     defect=next(item for item in geometry_defects(cluster_rows(keys), origin=(100, 50)) if item['type']=='missing_key')
     assert defect['bbox']['coordinateSpace'] == 'source'
-    assert defect['bbox']['x1'] >= 100
-    assert defect['bbox']['y1'] >= 50
+    assert defect['bbox'] == {'x1': 180, 'y1': 60, 'x2': 210, 'y2': 90, 'coordinateSpace': 'source'}
 
 def test_grid_debug_has_the_roi_shape():
     image=np.zeros((120,160,3), dtype=np.uint8)

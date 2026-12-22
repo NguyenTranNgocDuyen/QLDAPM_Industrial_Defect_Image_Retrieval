@@ -1,0 +1,5 @@
+# GUI wheel required for cv2.imshow/namedWindow. Do not install a headless
+# OpenCV wheel into this environment; all OpenCV wheels share the cv2 module.
+numpy>=2.0
+Pillow>=10,<13
+opencv-python==5.0.0.93

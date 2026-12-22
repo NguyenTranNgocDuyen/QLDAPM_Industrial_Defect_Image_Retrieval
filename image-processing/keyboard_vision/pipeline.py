@@ -79,23 +79,81 @@ def cluster_rows(keys):
     return rows
 
 
+def validate_grid(rows):
+    """Return whether detected keycaps form a credible keyboard grid.
+
+    This is deliberately conservative: the baseline must request human review
+    instead of converting arbitrary rectangular background texture into defects.
+    """
+    config = CONFIG['grid']
+    keys = [key for row in rows for key in row]
+    reasons = []
+    if len(keys) < config['min_keys']:
+        reasons.append('Không phát hiện đủ phím ứng viên để xác nhận lưới bàn phím.')
+    if not config['min_rows'] <= len(rows) <= config['max_rows']:
+        reasons.append('Số hàng ứng viên không phù hợp với cấu trúc bàn phím.')
+    supported = [row for row in rows if len(row) >= config['min_keys_per_supported_row']]
+    if len(supported) < config['min_supported_rows']:
+        reasons.append('Không có đủ hàng phím liên tiếp với số lượng phím ổn định.')
+    if keys:
+        dimensions = np.array([[key.w, key.h] for key in keys], dtype=float)
+        median = np.median(dimensions, axis=0)
+        # Validate consistency from ordinary keycaps, not wide modifiers such
+        # as Shift/Enter/Space. Modifiers remain useful for row evidence.
+        standard = dimensions[(dimensions[:, 0] >= .65 * median[0]) & (dimensions[:, 0] <= 1.65 * median[0]) &
+                              (dimensions[:, 1] >= .65 * median[1]) & (dimensions[:, 1] <= 1.65 * median[1])]
+        measured = standard if len(standard) >= config['min_keys_per_supported_row'] else dimensions
+        cv = np.std(measured, axis=0) / np.maximum(np.median(measured, axis=0), 1.0)
+        if float(max(cv)) > config['max_dimension_cv']:
+            reasons.append('Kích thước vùng ứng viên không đồng đều như các phím trong một lưới.')
+    valid_supported_rows = 0
+    for row in supported:
+        dimensions = np.array([[key.w, key.h] for key in row], dtype=float)
+        median_dimensions = np.median(dimensions, axis=0)
+        row_cv = np.std(dimensions, axis=0) / np.maximum(median_dimensions, 1.0)
+        if float(max(row_cv)) > config['max_row_dimension_cv']:
+            continue
+        gaps = np.diff([key.center[0] for key in row])
+        median_gap = float(np.median(gaps)) if len(gaps) else 0.0
+        if median_gap <= 0 or (np.min(gaps) < max(3.0, median_gap * config['min_gap_factor']) or
+                               np.max(gaps) > median_gap * config['max_gap_factor']):
+            continue
+        valid_supported_rows += 1
+    if valid_supported_rows < config['min_supported_rows']:
+        reasons.append('Không có đủ hàng phím ổn định sau khi loại các hàng có box chồng lấp, khoảng cách bất thường.')
+    score = 0.0
+    if not reasons:
+        score = min(1.0, len(keys) / 40.0) + min(1.0, len(supported) / 4.0)
+    return not reasons, reasons, score
+
+
 def geometry_defects(rows, origin=(0, 0)):
     defects = []
     for row in rows:
-        if len(row) < 3: continue
-        centers = np.array([key.center[0] for key in row]); gaps = np.diff(centers); median_gap = float(np.median(gaps))
-        median_angle = float(np.median([key.angle for key in row]))
-        for index, key in enumerate(row):
-            if abs(key.angle - median_angle) > CONFIG['keys']['tilt_degrees']:
-                defects.append(_defect('tilted_key', key, 'Góc keycap lệch đáng kể so với hàng phím.', origin))
-            expected = row[0].center[0] + index * median_gap
-            if abs(key.center[0] - expected) > median_gap * CONFIG['keys']['shift_factor']:
-                defects.append(_defect('shifted_key', key, 'Tâm keycap lệch khỏi lưới hàng phím.', origin))
+        if len(row) < 4:
+            continue
+        centers = np.array([key.center[0] for key in row]); gaps = np.diff(centers)
+        median_gap = float(np.median(gaps))
+        if median_gap <= 0:
+            continue
+        # Axis-aligned detections support gap evidence, but do not measure key tilt.
         for index, gap in enumerate(gaps):
-            if gap > median_gap * CONFIG['keys']['missing_gap_factor']:
-                left = row[index]
-                pseudo = KeyCandidate(int(left.center[0] + median_gap * .25), left.y, int(median_gap * .5), left.h, 0, .65, left.row, index + 1)
-                defects.append(_defect('missing_key', pseudo, 'Khoảng trống bất thường trong hàng phím.', origin))
+            ratio = gap / median_gap
+            if 1.70 <= ratio <= 2.30:
+                left, right = row[index], row[index + 1]
+                similar_size = max(left.w, right.w) / max(1, min(left.w, right.w)) <= 1.25 and max(left.h, right.h) / max(1, min(left.h, right.h)) <= 1.25
+                if similar_size:
+                    # A two-step centre gap represents one absent regular key.
+                    # Its centre is halfway between the neighbouring key centres;
+                    # using a fraction of the gap here shifts the box onto the
+                    # left key rather than the empty slot.
+                    width = round((left.w + right.w) / 2)
+                    height = round((left.h + right.h) / 2)
+                    center_x = (left.center[0] + right.center[0]) / 2
+                    center_y = (left.center[1] + right.center[1]) / 2
+                    pseudo = KeyCandidate(round(center_x - width / 2), round(center_y - height / 2),
+                                          width, height, 0, .65, left.row, index + 1)
+                    defects.append(_defect('missing_key', pseudo, 'Khoảng trống tương đương một slot chuẩn trong hàng phím ổn định.', origin))
     return defects
 
 

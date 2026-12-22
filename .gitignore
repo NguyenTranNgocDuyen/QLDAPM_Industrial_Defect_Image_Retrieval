@@ -101,3 +101,12 @@ $RECYCLE.BIN/
 .vscode/
 *.iml
 .vs/
+
+# Defect services
+services/node_modules/
+services/dist/
+services/.env
+services/.env.*
+!services/.env.example
+services/.local/
+app/android/app/google-services.json

@@ -1,0 +1,81 @@
+name: defect
+services:
+  identity-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: identity
+      POSTGRES_PASSWORD: ${IDENTITY_PASSWORD:?run npm run setup}
+    ports: ["127.0.0.1:15471:5432"]
+    volumes: [identity-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U identity"]
+      interval: 2s
+      retries: 20
+  store-db:
+    image: ${STORE_DB_IMAGE:-postgres:17}
+    environment:
+      POSTGRES_USER: store
+      POSTGRES_PASSWORD: ${STORE_PASSWORD:?run npm run setup}
+    ports: ["127.0.0.1:15472:5432"]
+    volumes: [store-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U store"]
+      interval: 2s
+      retries: 20
+  inspection-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: inspection
+      POSTGRES_PASSWORD: ${INSPECTION_PASSWORD:?run npm run setup}
+    ports: ["127.0.0.1:15473:5432"]
+    volumes: [inspection-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inspection"]
+      interval: 2s
+      retries: 20
+  kafka:
+    image: apache/kafka:4.3.1
+    restart: unless-stopped
+    ports: ["127.0.0.1:19094:19094"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: CONTROLLER://:29093,INTERNAL://:19092,EXTERNAL://:19094
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://127.0.0.1:19094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      CLUSTER_ID: 9ThlQ49RSKmqiQdFxse24w
+    volumes: [kafka-data:/var/lib/kafka/data]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:19092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+  kafka-init:
+    image: apache/kafka:4.3.1
+    entrypoint: ["/opt/kafka/bin/kafka-topics.sh"]
+    command:
+      - --bootstrap-server
+      - kafka:19092
+      - --create
+      - --if-not-exists
+      - --topic
+      - ${NOTIFICATION_KAFKA_TOPIC:-defect.notifications.v1}
+      - --partitions
+      - "3"
+      - --replication-factor
+      - "1"
+    depends_on:
+      kafka: {condition: service_healthy}
+volumes:
+  identity-data:
+  store-data:
+  inspection-data:
+  kafka-data:
+

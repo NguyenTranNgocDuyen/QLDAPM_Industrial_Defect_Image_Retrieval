@@ -1,0 +1,48 @@
+{
+  "name": "defect-services",
+  "private": true,
+  "version": "1.0.0",
+  "engines": {
+    "node": ">=22.14"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node scripts.cjs start",
+    "test": "npm run build && node --test test/*.test.cjs",
+    "dev": "node scripts.cjs start",
+    "setup": "node scripts.cjs setup",
+    "demo": "node scripts.cjs demo",
+    "start:demo": "node scripts.cjs start-demo",
+    "workers": "node workers.cjs"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11",
+    "@nestjs/core": "^11",
+    "@nestjs/platform-express": "^11",
+    "express": "^5",
+    "express-rate-limit": "^8",
+    "fast-xml-parser": "5.12.1",
+    "firebase-admin": "^14.7.0",
+    "google-auth-library": "^10.9.1",
+    "helmet": "^8",
+    "kafkajs": "^2.2.4",
+    "multer": "2.5.0",
+    "pg": "^8",
+    "reflect-metadata": "^0.2",
+    "rxjs": "^7",
+    "undici": "^7.30.5",
+    "validator": "^13",
+    "yauzl": "3.4.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5",
+    "@types/multer": "^2",
+    "@types/node": "^24",
+    "@types/pg": "^8",
+    "@types/validator": "^13",
+    "@types/yauzl": "3.4.0",
+    "prettier": "^3",
+    "typescript": "^5.9",
+    "yazl": "3.3.1"
+  }
+}

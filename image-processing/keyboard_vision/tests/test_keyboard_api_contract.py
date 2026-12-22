@@ -7,16 +7,86 @@ from urllib.request import Request, urlopen
 
 import cv2
 import numpy as np
+import pytest
 from jsonschema import Draft202012Validator
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from keyboard_vision import keyboard_api
+from keyboard_vision import gemini
 from keyboard_vision.config import CONFIG
 from keyboard_vision.pipeline import KeyCandidate
 from keyboard_vision.quad_localizer import KeyboardQuad
 
+
+def test_gemini_photo_pair_maps_all_three_defects_to_existing_contract(tmp_path, monkeypatch):
+    monkeypatch.setenv('GEMINI_API_KEY', 'test')
+    monkeypatch.setattr(keyboard_api, 'ROOT', tmp_path)
+    monkeypatch.setattr(keyboard_api, 'quality', lambda image: {
+        'status': 'acceptable', 'blurScore': 1, 'brightnessScore': 100,
+        'perspectiveScore': 0, 'reasons': [],
+    })
+
+    def inspect(image, reference):
+        assert reference.shape == image.shape
+        return gemini._validate({
+            'status': 'completed', 'reason': None,
+            'defects': [
+                {'type': 'missing_key', 'expected': 'A', 'observed': None,
+                 'evidence': 'Lộ switch', 'box': [200, 100, 400, 200]},
+                {'type': 'wrong_keycap', 'expected': 'S', 'observed': 'D',
+                 'evidence': 'Sai ký tự', 'box': [200, 200, 400, 300]},
+                {'type': 'damaged_keycap', 'expected': 'F', 'observed': 'F',
+                 'evidence': 'Mẻ góc', 'box': [200, 300, 400, 400]},
+            ],
+        }, image.shape[1], image.shape[0])
+
+    monkeypatch.setattr(gemini, 'inspect', inspect)
+    response = keyboard_api.analyze(_png_bytes(), _png_bytes())
+    schema = json.loads((ROOT_DIR / 'contracts/keyboard-inspection-result.schema.json').read_text(encoding='utf-8'))
+    Draft202012Validator(schema).validate(response)
+    assert response['analysis']['provider'] == 'gemini'
+    assert response['keyboard']['referenceMode'] == 'photo'
+    assert response['hasDefect']
+    assert [d['type'] for d in response['defects']] == list(gemini.DEFECT_TYPES)
+    assert response['defects'][1]['observedLabel'] == 'D'
+    assert (tmp_path / response['inspectionId'] / 'reference.png').is_file()
+    assert (tmp_path / response['inspectionId'] / 'annotated.png').is_file()
+
 ROOT_DIR = Path(__file__).resolve().parents[3]
+
+
+@pytest.mark.parametrize('code, reasons', [(429, []), (503, ['503'])])
+def test_provider_unavailable_preserves_original_without_repeating_call(tmp_path, monkeypatch, code, reasons):
+    monkeypatch.setenv('GEMINI_API_KEY', 'test')
+    monkeypatch.setattr(keyboard_api, 'ROOT', tmp_path)
+    monkeypatch.setattr(keyboard_api, 'quality', lambda image: {
+        'status': 'acceptable', 'blurScore': 1, 'brightnessScore': 100,
+        'perspectiveScore': 0, 'reasons': [],
+    })
+    calls = []
+    weights = tmp_path / 'weights.pt'
+    weights.touch()
+    monkeypatch.setattr(gemini, 'stage1_weights', lambda: weights)
+    monkeypatch.setattr(gemini, 'detect_keys', lambda image: [
+        KeyCandidate(x, y, 16, 16, 0, 0.9)
+        for y in (10, 35) for x in (20, 40, 60, 80)
+    ])
+
+    def unavailable(request, timeout):
+        calls.append(json.loads(request.data)['contents'][0]['parts'])
+        raise HTTPError(request.full_url, code, 'unavailable', {}, None)
+
+    monkeypatch.setattr(gemini, 'urlopen', unavailable)
+    response = keyboard_api.analyze(_png_bytes())
+    assert len(calls) == 1
+    parts = calls[0]
+    assert sum('inline_data' in part for part in parts) == 2
+    assert '1: [125, 167, 325, 300]' in parts[-2]['text']
+    assert '8: [438, 667, 638, 800]' in parts[-2]['text']
+    assert response['status'] == 'processing_error'
+    assert response['summary']['reasons'] == reasons
+    assert (tmp_path / response['inspectionId'] / 'source.png').is_file()
 
 
 def test_result_uses_public_backend_asset_routes_and_localization_as_source_of_truth():

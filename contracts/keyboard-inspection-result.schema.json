@@ -17,6 +17,15 @@
     "assets"
   ],
   "properties": {
+    "analysis": {
+      "type": "object",
+      "required": ["provider", "model"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": {"const": "gemini"},
+        "model": {"type": "string", "minLength": 1}
+      }
+    },
     "inspectionId": {
       "type": "string",
       "format": "uuid"
@@ -114,7 +123,8 @@
           "enum": [
             "none",
             "template",
-            "labeled_reference"
+            "labeled_reference",
+            "photo"
           ]
         },
         "quality": {
@@ -191,7 +201,7 @@
             ]
           },
           "confidence": {
-            "type": "number"
+            "type": ["number", "null"]
           },
           "keyLabel": {
             "type": [
@@ -199,6 +209,7 @@
               "null"
             ]
           },
+          "observedLabel": {"type": ["string", "null"]},
           "row": {
             "type": [
               "integer",
@@ -279,6 +290,7 @@
         "localizationDebugImage"
       ],
       "properties": {
+        "referenceImage": {"type": ["string", "null"]},
         "annotatedImage": {
           "type": [
             "string",
@@ -874,9 +886,8 @@
             "const": "completed"
           }
         },
-        "required": [
-          "status"
-        ]
+        "required": ["status"],
+        "not": {"required": ["analysis"]}
       },
       "then": {
         "properties": {

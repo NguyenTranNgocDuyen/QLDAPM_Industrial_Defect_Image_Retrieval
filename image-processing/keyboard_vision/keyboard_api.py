@@ -1,5 +1,7 @@
 """Start with: python -m keyboard_vision.keyboard_api --port 8001."""
 import argparse
+import base64
+import binascii
 import json
 import os
 import re
@@ -16,6 +18,7 @@ import numpy as np
 from PIL import Image, ImageOps
 
 from .config import CONFIG
+from . import gemini
 from .key_detector import detect_keys, stage1_weights
 from .pipeline import cluster_rows, draw_grid_debug, geometry_defects, quality, validate_grid
 from .quad_localizer import project_defects_to_source
@@ -32,6 +35,8 @@ def public_asset_url(inspection_id, filename):
 
 
 def model_state():
+    if gemini.api_key():
+        return {'keyboardDefectDetector': 'gemini', 'model': gemini.model_name()}
     weights = os.environ.get('KEYBOARD_DEFECT_WEIGHTS')
     return {
         'keyboardQuadLocalizer': quad_localizer_state(),
@@ -89,13 +94,15 @@ def _keyboard_payload(localization, image_quality, rows=0, keys=0, layout='unkno
 
 
 def result(inspection_id, image, status='insufficient_evidence', reasons=None, keyboard=None,
-           defects=None, assets=None, elapsed=0, localization=None, processing=None, key_states=None):
+           defects=None, assets=None, elapsed=0, localization=None, processing=None, key_states=None,
+           analysis=None):
     h, w = image.shape[:2]
     reasons = reasons or []
     localization = localization or {
         'status': 'insufficient_evidence', 'corners': None, 'coordinateSpace': 'source',
         'confidence': 0.0, 'confidenceMeaning': 'not_available',
-        'rejectionReasons': reasons, 'source': 'not_run', 'elapsedMs': 0.0,
+        'rejectionReasons': reasons or ['Four-corner localization was not run.'],
+        'source': 'not_run', 'elapsedMs': 0.0,
     }
     keyboard = keyboard or _keyboard_payload(localization, quality(image))
     defects = defects or []
@@ -117,6 +124,7 @@ def result(inspection_id, image, status='insufficient_evidence', reasons=None, k
         'summary': {'defectCount': len(defects), 'needsReview': status != 'completed', 'reasons': reasons},
         'processing': {**timing, 'totalMs': round(elapsed, 2)},
         'assets': assets,
+        **({'analysis': analysis} if analysis else {}),
     }
 
 
@@ -149,17 +157,59 @@ def decode_keyboard_image(body):
     return cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
 
 
-def analyze(body):
+def _analyze_with_gemini(inspection_id, image, reference, folder, image_quality, timings, started):
+    assets = {
+        'annotatedImage': public_asset_url(inspection_id, 'annotated.png'),
+        'referenceImage': None, 'rectifiedKeyboardImage': None,
+        'localizationDebugImage': None, 'keyGridDebugImage': None,
+    }
+    if reference is not None:
+        _write_asset(folder / 'reference.png', reference)
+        assets['referenceImage'] = public_asset_url(inspection_id, 'reference.png')
+    status, defects, reasons = 'insufficient_evidence', [], image_quality['reasons']
+    if image_quality['status'] == 'acceptable':
+        stage_started = time.perf_counter()
+        try:
+            status, defects, reasons = gemini.inspect(image, reference)
+        except gemini.GeminiError as exc:
+            status = 'processing_error'
+            reasons = ['503'] if exc.http_status == 503 else []
+        timings['inferenceMs'] = (time.perf_counter() - stage_started) * 1000
+    stage_started = time.perf_counter()
+    annotated = image.copy()
+    colors = {'missing_key': (0, 80, 255), 'wrong_keycap': (210, 60, 150), 'damaged_keycap': (0, 0, 230)}
+    for defect in defects:
+        box = defect['bbox']
+        cv2.rectangle(annotated, (box['x1'], box['y1']), (box['x2'], box['y2']),
+                      colors[defect['type']], max(2, round(max(image.shape[:2]) / 450)))
+    _write_asset(folder / 'annotated.png', annotated)
+    timings['postprocessingMs'] = (time.perf_counter() - stage_started) * 1000
+    response = result(
+        inspection_id, image, status, reasons, defects=defects, assets=assets, processing=timings,
+        elapsed=(time.perf_counter() - started) * 1000,
+        analysis={'provider': 'gemini', 'model': gemini.model_name()},
+    )
+    if reference is not None:
+        response['keyboard']['referenceMode'] = 'photo'
+    return response
+
+
+def analyze(body, reference_body=None):
     started = time.perf_counter()
     timings = {'preprocessingMs': 0.0, 'inferenceMs': 0.0, 'postprocessingMs': 0.0}
     stage_started = time.perf_counter()
     image = decode_keyboard_image(body)
+    use_gemini = bool(gemini.api_key())
+    reference = decode_keyboard_image(reference_body) if reference_body is not None else None
     inspection_id = str(uuid.uuid4())
     folder = ROOT / inspection_id
     folder.mkdir(parents=True, exist_ok=False)
     _write_asset(folder / 'source.png', image)
     image_quality = quality(image)
     timings['preprocessingMs'] = (time.perf_counter() - stage_started) * 1000
+
+    if use_gemini:
+        return _analyze_with_gemini(inspection_id, image, reference, folder, image_quality, timings, started)
 
     if image_quality['status'] != 'acceptable':
         stage_started = time.perf_counter()
@@ -263,6 +313,9 @@ def handler():
             self.wfile.write(data)
 
         def do_GET(self):
+            key = os.environ.get('DEFECT_WORKER_KEY')
+            if key and self.headers.get('X-Worker-Key') != key and self.path != '/health':
+                return self.send_error(403)
             path = urlparse(self.path).path
             if path == '/health':
                 return self.json(200, {'status': 'ready', 'configVersion': CONFIG['version'], 'models': model_state()})
@@ -279,6 +332,9 @@ def handler():
             self.json(404, error_response('RESOURCE_NOT_FOUND', 'Asset or endpoint not found.'))
 
         def do_POST(self):
+            key = os.environ.get('DEFECT_WORKER_KEY')
+            if key and self.headers.get('X-Worker-Key') != key and self.path != '/health':
+                return self.send_error(403)
             if urlparse(self.path).path != '/analyze':
                 return self.json(404, error_response('RESOURCE_NOT_FOUND', 'Endpoint not found.'))
             try:
@@ -287,10 +343,26 @@ def handler():
                 return self.json(400, error_response('BAD_REQUEST', 'Content-Length must be an integer.'))
             if length <= 0:
                 return self.json(400, error_response('BAD_REQUEST', 'Request body must not be empty.'))
-            if length > CONFIG['max_upload_bytes']:
+            has_reference = self.headers.get_content_type() == 'application/json'
+            max_upload = CONFIG['max_upload_bytes']
+            max_request = (4 * ((max_upload + 2) // 3) * 2 + 128) if has_reference else max_upload
+            if length > max_request:
                 return self.json(413, error_response('PAYLOAD_TOO_LARGE', 'Uploaded image exceeds the configured size limit.'))
             try:
-                self.json(200, analyze(self.rfile.read(length)))
+                body = self.rfile.read(length)
+                if not has_reference:
+                    return self.json(200, analyze(body))
+                if not gemini.api_key():
+                    return self.json(503, error_response('PROCESSING_ERROR', '503'))
+                try:
+                    upload = json.loads(body)
+                    target = base64.b64decode(upload['image'], validate=True)
+                    reference = base64.b64decode(upload['reference'], validate=True)
+                except (binascii.Error, ValueError, KeyError, TypeError):
+                    return self.json(400, error_response('BAD_REQUEST', 'Invalid image pair.'))
+                if max(len(target), len(reference)) > max_upload:
+                    return self.json(413, error_response('PAYLOAD_TOO_LARGE', 'Uploaded image exceeds the configured size limit.'))
+                self.json(200, analyze(target, reference))
             except InvalidImageError as exc:
                 self.json(422, error_response('INVALID_IMAGE', str(exc)))
             except Exception:

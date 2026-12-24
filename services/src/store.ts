@@ -43,7 +43,18 @@ async function audit(
     [store, user.id, user.email, action, target, reason],
   );
 }
+async function profilesById(req: Request, ids: string[]) {
+  if (!ids.length) return new Map<string, Pick<Account, 'id' | 'name' | 'email'>>();
+  const profiles: Pick<Account, 'id' | 'name' | 'email'>[] = await internal(
+    'identity', '/internal/profiles', req, { ids: [...new Set(ids)] },
+  );
+  return new Map(profiles.map((profile) => [profile.id, profile]));
+}
+async function lockMembership(c: PoolClient, accountId: string) {
+  await c.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [accountId]);
+}
 async function bind(c: PoolClient, store: string, user: Account, role: string) {
+  await lockMembership(c, user.id);
   await c
     .query(
       `insert into members(store,account,email,name,role) values($1,$2,$3,$4,$5)
@@ -92,6 +103,15 @@ async function manage(
   });
 }
 
+async function createStore(c: PoolClient, actor: Account, target: Account, name: string, contact: string) {
+  const store = (await c.query(
+    'insert into stores(name,contact) values($1,$2) returning *', [name, contact],
+  )).rows[0];
+  await bind(c, store.id, target, 'owner');
+  await audit(c, store.id, actor, 'create', target.email);
+  return store;
+}
+
 @Controller()
 export class Stores {
   @Post('internal/push-membership') async pushMembership(@Body() body: any) {
@@ -108,19 +128,83 @@ export class Stores {
     const store =
       (
         await db.query(
-          'select s.*,m.role from members m join stores s on m.store=s.id where m.account=$1 and m.active',
+          `select s.*,m.role,(select account from members o where o.store=s.id and o.role='owner' and o.active) as owner_account from members m join stores s on m.store=s.id where m.account=$1 and m.active`,
           [user.id],
         )
       ).rows[0] || null;
-    return { user, store };
+    if (store) return { user, store };
+    const application = (await db.query(
+      'select id,name,contact,status,reason,created,reviewed from store_applications where account=$1 order by created desc limit 1',
+      [user.id],
+    )).rows[0] ?? null;
+    return { user, store, application };
+  }
+  @Post('me/store-applications') async apply(@Req() req: Request, @Body() body: any) {
+    const user = await account(req);
+    if (user.admin) throw forbidden();
+    const name = field(body?.name, 80), contact = field(body?.contact ?? '', 160, 0);
+    return transaction(async (c) => {
+      await lockMembership(c, user.id);
+      if ((await c.query('select 1 from members where account=$1 and active', [user.id])).rowCount)
+        throw new ConflictException('Tài khoản đã thuộc một cửa hàng.');
+      const result = await c.query(
+        `insert into store_applications(account,applicant_name,email,name,contact) values($1,$2,$3,$4,$5)
+         on conflict(account) where status='pending' do nothing returning id,status`,
+        [user.id,user.name,user.email,name,contact],
+      );
+      if (!result.rowCount) throw new ConflictException('Bạn đã có đơn đang chờ duyệt.');
+      return result.rows[0];
+    });
+  }
+  @Get('platform/store-applications') async applications(@Req() req: Request) {
+    if (!(await account(req)).admin) throw forbidden();
+    return (await db.query(
+      `select id,applicant_name,email,name,contact,created from store_applications
+       where status='pending' order by created,id`,
+    )).rows;
+  }
+  @Post('platform/store-applications/:id/review') async review(
+    @Req() req: Request, @Param('id') id: string, @Body() body: any,
+  ) {
+    const actor = await account(req);
+    if (!actor.admin) throw forbidden();
+    const status = body?.status;
+    if (status !== 'approved' && status !== 'rejected') throw new BadRequestException('Quyết định không hợp lệ.');
+    const reason = status === 'rejected' ? field(body.reason, 500) : null;
+    return transaction(async (c) => {
+      const target = (await c.query('select account from store_applications where id=$1', [uuid(id)])).rows[0];
+      if (!target) throw new NotFoundException('Không tìm thấy đơn.');
+      await lockMembership(c, target.account);
+      const app = (await c.query('select * from store_applications where id=$1 for update', [id])).rows[0];
+      if (app.status !== 'pending') throw new ConflictException('Đơn đã được xử lý.');
+      let storeId = null;
+      if (status === 'approved') {
+        const target = {id: app.account, email: app.email, name: app.applicant_name, admin: false};
+        const store = await createStore(c, actor, target, app.name, app.contact);
+        storeId = store.id;
+      }
+      await c.query(
+        `update store_applications set status=$2,reason=$3,store=$4,reviewer=$5,reviewed=now(),mail_due=now() where id=$1`,
+        [app.id,status,reason,storeId,actor.id],
+      );
+      return {status};
+    });
   }
   @Get('platform/stores') async list(@Req() req: Request) {
     if (!(await account(req)).admin) throw forbidden();
-    return (
-      await db.query(
-        "select s.*,m.email as owner,a.email as creator from stores s join members m on s.id=m.store and m.role='owner' join audit a on s.id=a.store and a.action='create' order by s.created desc",
-      )
-    ).rows;
+    const { rows } = await db.query(
+      `select s.*,m.account as owner_id,a.actor as creator_id,m.email as owner,a.email as creator
+       from stores s
+       join members m on s.id=m.store and m.role='owner'
+       join audit a on s.id=a.store and a.action='create'
+       order by s.created desc`,
+    );
+    const profiles = await profilesById(req, rows.flatMap((row) => [row.owner_id, row.creator_id]));
+    return rows.map(({ owner_id, creator_id, owner, creator, ...store }) => ({
+      ...store,
+      owner: profiles.get(owner_id)?.email ?? owner,
+      creator: profiles.get(creator_id)?.email ?? creator,
+    }));
   }
   @Post('platform/stores') async create(@Req() req: Request, @Body() b: any) {
     const actor = await account(req);
@@ -129,15 +213,7 @@ export class Stores {
       email: emailOf(b.email),
     });
     return transaction(async (c) => {
-      const store = (
-        await c.query(
-          'insert into stores(name,contact) values($1,$2) returning *',
-          [field(b.name, 80), field(b.contact ?? '', 160, 0)],
-        )
-      ).rows[0];
-      await bind(c, store.id, target, 'owner');
-      await audit(c, store.id, actor, 'create', target.email);
-      return store;
+      return createStore(c, actor, target, field(b.name, 80), field(b.contact ?? '', 160, 0));
     });
   }
   @Patch('platform/stores/:id/status') async changeStatus(
@@ -219,10 +295,7 @@ export class Stores {
       )
     ).rows;
     const current = rows.filter((m) => m.active);
-    const profiles = (await internal('identity', '/internal/profiles', req, {
-      ids: current.map((m) => m.account),
-    })) as Pick<Account, 'id' | 'name' | 'email'>[];
-    const byId = new Map(profiles.map((p) => [p.id, p]));
+    const byId = await profilesById(req, current.map((m) => m.account));
     for (const member of current) {
       const profile = byId.get(member.account);
       member.name = profile?.name ?? member.name;

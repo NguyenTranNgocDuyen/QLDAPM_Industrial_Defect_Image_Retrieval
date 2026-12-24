@@ -1,7 +1,9 @@
+import '../../../core/services/session.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
+import '../../../visuals.dart' show historyPageSize;
 import '../data/damage_api.dart';
 import '../models/capture_condition.dart';
 import '../models/scan_history_model.dart';
@@ -22,8 +24,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   final Map<String, List<InspectionSessionItem>> _sessionsByDate = {};
   final Set<String> _expandedDates = {};
   final Set<String> _loadingDates = {};
+  final Set<String> _moreSessions = {};
 
   bool _initialLoading = true;
+  bool _loadingMore = false;
+  bool _moreDates = false;
   String? _errorMessage;
   int _refreshCounter = 0;
 
@@ -42,40 +47,54 @@ class _HistoryScreenState extends State<HistoryScreen> {
     super.dispose();
   }
 
-  Future<void> _loadDates() async {
+  Future<void> _loadDates({bool append = false}) async {
+    if (append && (_initialLoading || _loadingMore)) return;
+    final page = append ? _dateGroups.length ~/ historyPageSize : 0;
     setState(() {
-      _initialLoading = true;
+      _initialLoading = !append;
+      _loadingMore = append;
       _errorMessage = null;
+      if (!append) {
+        _sessionsByDate.clear();
+        _expandedDates.clear();
+        _loadingDates.clear();
+        _moreSessions.clear();
+      }
     });
-    final thisCounter = ++_refreshCounter;
+    final thisCounter = append ? _refreshCounter : ++_refreshCounter;
     try {
-      final dates = await _api.getScanDates();
+      final dates = await _api.getScanDates(page: page);
       if (!mounted || thisCounter != _refreshCounter) return;
       setState(() {
-        _dateGroups.clear();
+        if (!append) _dateGroups.clear();
         _dateGroups.addAll(dates);
+        _moreDates = dates.length == historyPageSize;
         _initialLoading = false;
+        _loadingMore = false;
       });
 
       // Auto expand the most recent date if available
-      if (_dateGroups.isNotEmpty) {
+      if (!append && _dateGroups.isNotEmpty) {
         unawaited(_toggleDateExpand(_dateGroups.first.dateString));
       }
     } catch (e) {
       if (!mounted || thisCounter != _refreshCounter) return;
       setState(() {
-        _errorMessage = e.toString();
+        if (!append) _errorMessage = e.toString();
         _initialLoading = false;
+        _loadingMore = false;
       });
+      if (append) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Không tải được các ngày cũ hơn. Vui lòng thử lại.'),
+          ),
+        );
+      }
     }
   }
 
-  Future<void> _onRefresh() async {
-    _sessionsByDate.clear();
-    _expandedDates.clear();
-    _loadingDates.clear();
-    await _loadDates();
-  }
+  Future<void> _onRefresh() => _loadDates();
 
   Future<void> _toggleDateExpand(String dateString) async {
     if (_expandedDates.contains(dateString)) {
@@ -86,24 +105,39 @@ class _HistoryScreenState extends State<HistoryScreen> {
     setState(() => _expandedDates.add(dateString));
 
     if (!_sessionsByDate.containsKey(dateString)) {
-      setState(() => _loadingDates.add(dateString));
-      try {
-        final sessions = await _api.getInspectionSessions(date: dateString);
-        if (!mounted) return;
-        setState(() {
-          _sessionsByDate[dateString] = sessions;
-          _loadingDates.remove(dateString);
-        });
-      } catch (e) {
-        if (!mounted) return;
-        setState(() => _loadingDates.remove(dateString));
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Không thể tải các lượt quét ngày $dateString: $e'),
-            backgroundColor: AppColors.statusFail,
-          ),
-        );
-      }
+      await _loadSessions(dateString);
+    }
+  }
+
+  Future<void> _loadSessions(String dateString) async {
+    if (_loadingDates.contains(dateString)) return;
+    final generation = _refreshCounter;
+    final existing = _sessionsByDate[dateString] ?? [];
+    setState(() => _loadingDates.add(dateString));
+    try {
+      final sessions = await _api.getInspectionSessions(
+        date: dateString,
+        page: existing.length ~/ historyPageSize,
+      );
+      if (!mounted || generation != _refreshCounter) return;
+      setState(() {
+        _sessionsByDate[dateString] = [...existing, ...sessions];
+        if (sessions.length == historyPageSize) {
+          _moreSessions.add(dateString);
+        } else {
+          _moreSessions.remove(dateString);
+        }
+        _loadingDates.remove(dateString);
+      });
+    } catch (e) {
+      if (!mounted || generation != _refreshCounter) return;
+      setState(() => _loadingDates.remove(dateString));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Không thể tải các lượt quét ngày $dateString: $e'),
+          backgroundColor: AppColors.statusFail,
+        ),
+      );
     }
   }
 
@@ -111,9 +145,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => const Center(
-        child: CircularProgressIndicator(),
-      ),
+      builder: (_) => const Center(child: CircularProgressIndicator()),
     );
     try {
       final futures = <Future<void>>[];
@@ -136,6 +168,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
       }
 
       await Future.wait(futures);
+      final otherDetail = futures.isEmpty && session.otherScans.isNotEmpty
+          ? await _api.getScanDetail(session.otherScans.first.scanId)
+          : null;
       if (!mounted) return;
       Navigator.of(context).pop(); // dismiss loading dialog
 
@@ -155,7 +190,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 : 'Lịch sử · ${session.shortSessionId}',
             deviceImei: '',
             results: resultsMap,
-            singleScanResult: resultsMap.length == 1 ? resultsMap.values.first : null,
+            singleScanResult: resultsMap.length == 1
+                ? resultsMap.values.first
+                : otherDetail,
             damageApi: _api,
           ),
         ),
@@ -184,23 +221,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final needsReview = session.needsReview == true;
 
     if (sev != null) {
-      final level = {
-        'minor': 'Nhẹ',
-        'moderate': 'Vừa',
-        'severe': 'Nặng',
-      }[sev] ?? sev;
+      final level =
+          {'minor': 'Nhẹ', 'moderate': 'Vừa', 'severe': 'Nặng'}[sev] ?? sev;
 
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
-          color: AppColors.amberMuted,
+          color: AppColors.accentSoft,
           borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: AppColors.amberAccent),
+          border: Border.all(color: AppColors.accent),
         ),
         child: Text(
           '$level · Ước tính${needsReview ? ' · Cần kiểm tra' : ''}',
           style: AppTypography.monoSmall.copyWith(
-            color: AppColors.amberAccent,
+            color: AppColors.accent,
             fontWeight: FontWeight.bold,
           ),
         ),
@@ -217,9 +251,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ),
         child: Text(
           'Chưa đạt ngưỡng báo ứng viên',
-          style: AppTypography.monoSmall.copyWith(
-            color: AppColors.statusPass,
-          ),
+          style: AppTypography.monoSmall.copyWith(color: AppColors.statusPass),
         ),
       );
     }
@@ -227,15 +259,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: AppColors.darkSurfaceElevated,
+        color: AppColors.tint,
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: AppColors.darkBorder),
+        border: Border.all(color: AppColors.line),
       ),
       child: Text(
         needsReview ? 'Cần kiểm tra' : 'Đã phân tích',
-        style: AppTypography.monoSmall.copyWith(
-          color: AppColors.textSecondaryDark,
-        ),
+        style: AppTypography.monoSmall.copyWith(color: AppColors.secondary),
       ),
     );
   }
@@ -243,19 +273,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Widget _buildMiniSurfaceBadge(ScanSummaryItem scan) {
     final sev = scan.estimatedSeverity;
     if (sev != null) {
-      final level = {
-        'minor': 'Nhẹ',
-        'moderate': 'Vừa',
-        'severe': 'Nặng',
-      }[sev] ?? sev;
+      final level =
+          {'minor': 'Nhẹ', 'moderate': 'Vừa', 'severe': 'Nặng'}[sev] ?? sev;
       return Text(
         '$level · Ước tính',
-        style: const TextStyle(fontSize: 11, color: AppColors.amberAccent, fontWeight: FontWeight.bold),
+        style: const TextStyle(
+          fontSize: 11,
+          color: AppColors.accent,
+          fontWeight: FontWeight.bold,
+        ),
       );
     }
     return Text(
       scan.status == 'no_detected_damage' ? 'Chưa thấy ứng viên' : 'Đã quét',
-      style: const TextStyle(fontSize: 11, color: AppColors.textSecondaryDark),
+      style: const TextStyle(fontSize: 11, color: AppColors.secondary),
     );
   }
 
@@ -264,9 +295,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: AppColors.darkSurfaceElevated,
+        color: AppColors.tint,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppColors.darkBorder),
+        border: Border.all(color: AppColors.line),
       ),
       child: Row(
         children: [
@@ -275,17 +306,26 @@ class _HistoryScreenState extends State<HistoryScreen> {
             child: Container(
               width: 48,
               height: 48,
-              color: AppColors.darkCanvas,
+              color: AppColors.canvas,
               child: thumbUrl != null
                   ? Image.network(
                       DamageApi.assetUrl(thumbUrl),
+                      headers: Session.headers(DamageApi.assetUrl(thumbUrl)),
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) => const Center(
-                        child: Icon(Icons.broken_image, size: 20, color: AppColors.textMutedDark),
+                        child: Icon(
+                          Icons.broken_image,
+                          size: 20,
+                          color: AppColors.muted,
+                        ),
                       ),
                     )
                   : const Center(
-                      child: Icon(Icons.image_not_supported_outlined, size: 20, color: AppColors.textMutedDark),
+                      child: Icon(
+                        Icons.image_not_supported_outlined,
+                        size: 20,
+                        color: AppColors.muted,
+                      ),
                     ),
             ),
           ),
@@ -296,7 +336,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
                 ),
                 const SizedBox(height: 3),
                 _buildMiniSurfaceBadge(scan),
@@ -323,9 +366,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: AppColors.darkSurface,
+          color: AppColors.surface,
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppColors.darkBorder),
+          border: Border.all(color: AppColors.line),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -336,12 +379,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 Expanded(
                   child: Row(
                     children: [
-                      const Icon(Icons.phone_android, size: 18, color: AppColors.amberAccent),
+                      const Icon(
+                        Icons.phone_android,
+                        size: 18,
+                        color: AppColors.accent,
+                      ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           title,
-                          style: AppTypography.titleMedium.copyWith(fontSize: 14),
+                          style: AppTypography.titleMedium.copyWith(
+                            fontSize: 14,
+                          ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -352,7 +401,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 Text(
                   timeStr,
                   style: AppTypography.monoSmall.copyWith(
-                    color: AppColors.textSecondaryDark,
+                    color: AppColors.secondary,
                     fontSize: 12,
                   ),
                 ),
@@ -373,23 +422,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ],
             ),
             const SizedBox(height: 10),
+            if (session.author != null)
+              Text(
+                'Thực hiện · ${session.author}',
+                style: AppTypography.bodyMedium,
+              ),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                _buildSessionSeverityBadge(session),
+                Flexible(child: _buildSessionSeverityBadge(session)),
                 Row(
                   children: [
                     Text(
-                      front != null && back != null ? 'Xem cả 2 mặt' : 'Xem chi tiết',
+                      front != null && back != null
+                          ? 'Xem cả 2 mặt'
+                          : 'Xem chi tiết',
                       style: AppTypography.bodyMedium.copyWith(
-                        color: AppColors.amberAccent,
+                        color: AppColors.accent,
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                     const Icon(
                       Icons.chevron_right,
-                      color: AppColors.amberAccent,
+                      color: AppColors.accent,
                       size: 18,
                     ),
                   ],
@@ -411,10 +467,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: AppColors.darkSurfaceElevated,
+        color: AppColors.tint,
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: isExpanded ? AppColors.amberAccent.withValues(alpha: 0.5) : AppColors.darkBorder,
+          color: isExpanded
+              ? AppColors.accent.withValues(alpha: 0.5)
+              : AppColors.line,
         ),
       ),
       child: Column(
@@ -429,10 +487,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
-                      color: AppColors.amberMuted,
+                      color: AppColors.accentSoft,
                       borderRadius: BorderRadius.circular(8),
                     ),
-                    child: const Icon(Icons.calendar_today, size: 20, color: AppColors.amberAccent),
+                    child: const Icon(
+                      Icons.calendar_today,
+                      size: 20,
+                      color: AppColors.accent,
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -441,29 +503,40 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       children: [
                         Text(
                           group.displayTitle,
-                          style: AppTypography.titleMedium.copyWith(fontSize: 15, fontWeight: FontWeight.bold),
+                          style: AppTypography.titleMedium.copyWith(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         const SizedBox(height: 3),
                         Text(
                           '${group.sessionCount} lượt kiểm tra · ${group.scanCount} ảnh',
-                          style: AppTypography.bodyMedium.copyWith(color: AppColors.textSecondaryDark, fontSize: 12),
+                          style: AppTypography.bodyMedium.copyWith(
+                            color: AppColors.secondary,
+                            fontSize: 12,
+                          ),
                         ),
                       ],
                     ),
                   ),
                   if (group.hasDefectCount > 0)
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
                       margin: const EdgeInsets.only(right: 8),
                       decoration: BoxDecoration(
-                        color: AppColors.amberMuted,
+                        color: AppColors.accentSoft,
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppColors.amberAccent.withValues(alpha: 0.5)),
+                        border: Border.all(
+                          color: AppColors.accent.withValues(alpha: 0.5),
+                        ),
                       ),
                       child: Text(
                         '${group.hasDefectCount} có ứng viên',
                         style: AppTypography.monoSmall.copyWith(
-                          color: AppColors.amberAccent,
+                          color: AppColors.accent,
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
                         ),
@@ -471,17 +544,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     ),
                   Icon(
                     isExpanded ? Icons.expand_less : Icons.expand_more,
-                    color: AppColors.textSecondaryDark,
+                    color: AppColors.secondary,
                   ),
                 ],
               ),
             ),
           ),
           if (isExpanded) ...[
-            const Divider(height: 1, color: AppColors.darkBorder),
+            const Divider(height: 1, color: AppColors.line),
             Padding(
               padding: const EdgeInsets.all(12),
-              child: isLoading
+              child: isLoading && sessions == null
                   ? const Padding(
                       padding: EdgeInsets.symmetric(vertical: 20),
                       child: Center(
@@ -490,24 +563,46 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             SizedBox(
                               width: 24,
                               height: 24,
-                              child: CircularProgressIndicator(strokeWidth: 2.5),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                              ),
                             ),
                             SizedBox(height: 10),
-                            Text('Đang tải các lượt quét...', style: TextStyle(fontSize: 13, color: AppColors.textSecondaryDark)),
+                            Text(
+                              'Đang tải các lượt quét...',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: AppColors.secondary,
+                              ),
+                            ),
                           ],
                         ),
                       ),
                     )
                   : (sessions == null || sessions.isEmpty)
-                      ? const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
-                          child: Center(
-                            child: Text('Không có dữ liệu lượt quét trong ngày này.', style: TextStyle(color: AppColors.textMutedDark)),
-                          ),
-                        )
-                      : Column(
-                          children: sessions.map((s) => _buildSessionCard(s)).toList(),
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: Text(
+                          'Không có dữ liệu lượt quét trong ngày này.',
+                          style: TextStyle(color: AppColors.muted),
                         ),
+                      ),
+                    )
+                  : Column(
+                      children: [
+                        for (final s in sessions) _buildSessionCard(s),
+                        if (_moreSessions.contains(dateKey))
+                          TextButton(
+                            onPressed: isLoading
+                                ? null
+                                : () => _loadSessions(dateKey),
+                            child: Text(
+                              isLoading ? 'Đang tải...' : 'Xem thêm lượt quét',
+                            ),
+                          ),
+                      ],
+                    ),
             ),
           ],
         ],
@@ -518,7 +613,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.darkCanvas,
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: Text('Lịch sử quét', style: AppTypography.titleMedium),
         actions: [
@@ -554,7 +649,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.cloud_off, size: 54, color: AppColors.statusFail),
+              const Icon(
+                Icons.cloud_off,
+                size: 54,
+                color: AppColors.statusFail,
+              ),
               const SizedBox(height: 16),
               Text(
                 _errorMessage!,
@@ -580,11 +679,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
-                Icons.history,
-                size: 54,
-                color: AppColors.textSecondaryDark,
-              ),
+              const Icon(Icons.history, size: 54, color: AppColors.secondary),
               const SizedBox(height: 16),
               const Text(
                 'Chưa có lượt quét nào trên máy chủ.',
@@ -593,7 +688,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               const SizedBox(height: 8),
               const Text(
                 'Hãy thực hiện chụp hoặc chọn ảnh để kiểm tra thiết bị.',
-                style: TextStyle(color: AppColors.textSecondaryDark),
+                style: TextStyle(color: AppColors.secondary),
               ),
               const SizedBox(height: 20),
               FilledButton.icon(
@@ -611,8 +706,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
       onRefresh: _onRefresh,
       child: ListView.builder(
         padding: const EdgeInsets.all(16),
-        itemCount: _dateGroups.length,
+        itemCount: _dateGroups.length + (_moreDates ? 1 : 0),
         itemBuilder: (context, idx) {
+          if (idx == _dateGroups.length) {
+            return TextButton(
+              onPressed: _loadingMore ? null : () => _loadDates(append: true),
+              child: Text(_loadingMore ? 'Đang tải...' : 'Xem thêm ngày'),
+            );
+          }
           final group = _dateGroups[idx];
           return _buildDateSection(group);
         },

@@ -19,6 +19,7 @@
     "@nestjs/common": "^11",
     "@nestjs/core": "^11",
     "@nestjs/platform-express": "^11",
+    "@redis/client": "^5.12.5",
     "express": "^5",
     "express-rate-limit": "^8",
     "fast-xml-parser": "5.12.1",

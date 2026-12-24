@@ -7,7 +7,12 @@ const {
   catalogFrom,
   openOffice,
 } = require("../dist/knowledge-files");
-const { dateOf, documentQuestion, selection } = require("../dist/knowledge");
+const {
+  dateOf,
+  documentQuestion,
+  resolvePriceQuery,
+  selection,
+} = require("../dist/knowledge");
 const { verifyQuotes, chunkSections, cosine } = require("../dist/knowledge-ai");
 test("DOCX preserves section, split runs and meaningful row headers", async () => {
   const d = await readDocx(await docx(6));
@@ -100,6 +105,19 @@ test("explicit variants clarify, nested single device resolves, invalid calendar
     "IPHONE_13_PRO",
   );
   assert.throws(() => dateOf("2026-02-29"));
+});
+test("partial device queries use catalog families and still require a model", () => {
+  const { device } = catalogFrom();
+  for (const family of ["REDMI", "IPHONE", "SAMSUNG"]) {
+    const candidates = device.filter((code) => code.startsWith(family + "_"));
+    const query = resolvePriceQuery(`giá ${family}`, {});
+    assert.deepEqual(query.familyDevices, candidates);
+    assert.equal(query.selected.device, undefined);
+  }
+  assert.deepEqual(resolvePriceQuery("giá xredmi", {}).familyDevices, []);
+  const explicit = resolvePriceQuery("giá iPhone", { device: "REDMI_12" });
+  assert.equal(explicit.selected.device, "REDMI_12");
+  assert.deepEqual(explicit.familyDevices, []);
 });
 test("demo files round-trip through both Office parsers", async () => {
   const { demoFiles, prices } = require("./knowledge-demo.cjs");

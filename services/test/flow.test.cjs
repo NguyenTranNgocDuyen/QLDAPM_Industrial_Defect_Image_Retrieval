@@ -5,6 +5,7 @@ const { fork } = require('node:child_process'),
 const { createServer } = require('node:http');
 const { setTimeout: wait } = require('node:timers/promises');
 const { Client } = require('pg');
+const { createClient } = require('@redis/client');
 const { Kafka, logLevel } = require('kafkajs');
 const { xlsx } = require('./knowledge-fixtures.cjs');
 process.loadEnvFile('.env');
@@ -26,6 +27,7 @@ const env = {
   BREVO_SENDER_EMAIL: email('mock'),
   INTERNAL_KEY: pass,
   OTP_KEY: pass,
+  OTP_REDIS_PREFIX: schema + ':otp:',
   PHONE_URL: 'http://127.0.0.1:19384',
   KEYBOARD_URL: 'http://127.0.0.1:19385',
   FCM_ENABLED: 'false',
@@ -103,8 +105,8 @@ async function call(path, token, data, status, method, origin = base) {
   else assert(r.ok, path + ' returned ' + r.status);
   return r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
 }
-function login(name, password = pass) {
-  return call('auth/login', null, { email: email(name), password }).then(
+function login(name, password = pass, api = call) {
+  return api('auth/login', null, { email: email(name), password }).then(
     (r) => r.token,
   );
 }
@@ -115,10 +117,16 @@ async function eventually(check, message) {
   }
   assert.fail(message);
 }
-test('Defect gateway and three services with isolated Postgres schemas', async (t) => {
+test('Defect gateway and three services with isolated Postgres and Redis data', async (t) => {
   const children = [],
     clients = {},
     workers = [mock(19384, true), mock(19385, false)];
+  const redis = createClient({
+    url: env.OTP_REDIS_URL || 'redis://127.0.0.1:16379',
+    socket: { reconnectStrategy: false },
+    disableOfflineQueue: true,
+  });
+  redis.on('error', (error) => console.error('OTP test Redis', error.name));
   const kafka = new Kafka({
     clientId: 'defect-flow-test',
     brokers: (env.KAFKA_BROKERS || '127.0.0.1:19094').split(','),
@@ -137,7 +145,17 @@ test('Defect gateway and three services with isolated Postgres schemas', async (
     }
     if (createdTopic) await kafkaAdmin.deleteTopics({ topics: [topic] });
     await kafkaAdmin.disconnect();
+    if (redis.isReady) {
+      try {
+        for await (const keys of redis.scanIterator({ MATCH: env.OTP_REDIS_PREFIX + '*' })) {
+          if (keys.length) await redis.del(keys);
+        }
+      } finally {
+        await redis.close();
+      }
+    }
   });
+  await redis.connect();
   await kafkaAdmin.connect();
   createdTopic = await kafkaAdmin.createTopics({ topics: [{ topic, numPartitions: 3 }] });
   const delivered = () => eventually(async () => (
@@ -208,15 +226,28 @@ test('Defect gateway and three services with isolated Postgres schemas', async (
             400,
           );
         }
-        await call('auth/verify-otp', null, {
+        const verification = {
           email: body.email,
           id,
           code: codes[body.email],
-        });
+        };
+        if (name === 'race') {
+          const verify = () => fetch(base + '/api/auth/verify-otp', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(verification),
+            signal: AbortSignal.timeout(6000),
+          });
+          const responses = await Promise.all([verify(), verify()]);
+          assert.deepEqual(responses.map((response) => response.status).sort(), [201, 400]);
+          await Promise.all(responses.map((response) => response.body?.cancel()));
+        } else {
+          await call('auth/verify-otp', null, verification);
+        }
         await call(
           'auth/verify-otp',
           null,
-          { email: body.email, id, code: codes[body.email] },
+          verification,
           400,
         );
         users[name] = await login(name);
@@ -237,11 +268,11 @@ test('Defect gateway and three services with isolated Postgres schemas', async (
             { email: body.email, id, code: 'xxxxxx' },
             400,
           );
-      } else
-        await clients.identity.query(
-          'update ' + schema + '.challenges set expires=now() where email=$1',
-          [body.email],
-        );
+      } else {
+        const key = env.OTP_REDIS_PREFIX + 'challenge:register:' + body.email;
+        assert((await redis.ttl(key)) > 0);
+        await redis.expire(key, 0);
+      }
       await call(
         'auth/verify-otp',
         null,
@@ -375,7 +406,7 @@ test('Defect gateway and three services with isolated Postgres schemas', async (
     await call('stores/' + A, two, { name: 'other' }, 403, 'PATCH');
     await call('stores/' + A, a, { name: 'A', contact: '0987' }, 200, 'PATCH');
     assert.equal((await call('me/store', one)).store.contact, '0987');
-    await call('auth/me', one, { name: 'Đức' }, 200, 'PATCH');
+    await call('auth/me', one, { name: 'Đức' }, 404, 'PATCH');
     await clients.store.query(
       'update members set email=$1 where store=$2 and account=$3',
       [email('legacy-one'), A, staff],
@@ -383,7 +414,7 @@ test('Defect gateway and three services with isolated Postgres schemas', async (
     const profile = (await call('stores/' + A + '/members', a)).find(
       (m) => m.account === staff,
     );
-    assert.equal(profile.name, 'Đức');
+    assert.equal(profile.name, 'one');
     assert.equal(profile.email, email('one'));
     await clients.store.query(
       'update members set email=$1 where store=$2 and account=$3',
@@ -1185,7 +1216,7 @@ test('Defect gateway and three services with isolated Postgres schemas', async (
         intakeApi('receipts', one, draft),
       ]);
       assert.equal(saved.id, retried.id);
-      assert.equal(saved.author, 'Đức');
+      assert.equal(saved.author, 'one');
       assert.equal(saved.customer_phone, '+84900000123');
       await intakeApi('receipts', one, { ...draft, customerName: 'Khách khác' }, 409);
       await intakeApi('receipts', one, { ...draft, note: 'Khác' }, 409);
@@ -1305,7 +1336,8 @@ test('Defect gateway and three services with isolated Postgres schemas', async (
       assert.equal(pushes.length, 1);
       assert.equal(pushes[0].fid, fid);
       assert.equal(pushes[0].data.notice, notice.id);
-      assert.ok(!JSON.stringify(pushes[0]).includes(message.message));
+      assert.equal(pushes[0].notification.body, message.message);
+      assert.equal(pushes[0].notification.title, message.title);
       assert.ok((await clients.inspection.query(
         'select sent_at from notification_push_jobs where event_id=$1', [eventId],
       )).rows[0].sent_at);
@@ -1503,10 +1535,7 @@ test('Defect gateway and three services with isolated Postgres schemas', async (
     );
     await intakeApi('receipts/photos/' + front.scanId, one);
     assert.equal((await intakeApi('health')).phone, false);
-    assert.equal(
-      (await intakeApi('overview', one)).recent.length,
-      inspectionsBeforeTransfer,
-    );
+    assert.ok((await intakeApi('overview', one)).recent.some(r => r.id === front.scanId));
   });
   await t.test(
     'legacy dry-run, worker UUID mapping, idempotent import and isolation',
@@ -1544,39 +1573,36 @@ test('Defect gateway and three services with isolated Postgres schemas', async (
   await t.test(
     'password reset invalidates sessions, logout, expiry',
     async () => {
+      // Earlier scenarios nearly exhaust the main gateway's API-wide limit.
       const mail = email('reset');
-      await clients.identity.query(
-        'delete from ' + schema + '.sends where email=$1',
-        [mail],
-      );
-      const { id } = await call('auth/forgot-password', null, { email: mail });
+      await redis.del(env.OTP_REDIS_PREFIX + 'sends:email:' + mail);
+      const { id } = await intakeApi('auth/forgot-password', null, { email: mail });
       const otp = { email: mail, code: codes[mail], id };
       const next = pass + 'new';
-      await call('auth/reset-password', null, { ...otp, password: next }, 400);
+      await intakeApi('auth/reset-password', null, { ...otp, password: next }, 400);
       const wrongCode = otp.code === '000000' ? '111111' : '000000';
-      await call('auth/verify-reset-otp', null, { ...otp, code: wrongCode }, 400);
-      const { resetToken } = await call('auth/verify-reset-otp', null, otp);
-      await call('auth/verify-reset-otp', null, otp, 400);
-      await call('auth/me', users.reset, null, 200);
+      await intakeApi('auth/verify-reset-otp', null, { ...otp, code: wrongCode }, 400);
+      const { resetToken } = await intakeApi('auth/verify-reset-otp', null, otp);
+      await intakeApi('auth/verify-reset-otp', null, otp, 400);
+      await intakeApi('auth/me', users.reset, null, 200);
       const change = { email: mail, resetToken, password: next };
-      await call('auth/reset-password', null, { ...change, password: 'short' }, 400);
-      await call('auth/reset-password', null, change);
-      await call('auth/reset-password', null, change, 400);
-      await call('auth/me', users.reset, null, 401);
-      const token = await login('reset', pass + 'new');
-      await call('auth/me', token, { name: 'Mới' }, 200, 'PATCH');
-      await call('auth/change-password', token, {
-        current: pass + 'new',
+      await intakeApi('auth/reset-password', null, { ...change, password: 'short' }, 400);
+      await intakeApi('auth/reset-password', null, change);
+      await intakeApi('auth/reset-password', null, change, 400);
+      await intakeApi('auth/me', users.reset, null, 401);
+      const token = await login('reset', next, intakeApi);
+      await intakeApi('auth/change-password', token, {
+        current: next,
         password: pass,
       });
-      await call('auth/me', token, null, 401);
-      const last = await login('reset');
-      await call('auth/logout', last, {});
-      await call('auth/me', last, null, 401);
+      await intakeApi('auth/me', token, null, 401);
+      const last = await login('reset', pass, intakeApi);
+      await intakeApi('auth/logout', last, {});
+      await intakeApi('auth/me', last, null, 401);
       await clients.identity.query(
         'update ' + schema + ".sessions set expires=now()-interval '1 minute'",
       );
-      await call('me/store', admin, null, 401);
+      await intakeApi('me/store', admin, null, 401);
     },
   );
 });

@@ -41,8 +41,8 @@ class StepThumbnailTray extends StatelessWidget {
     final isDone = capturedThumbnails.containsKey(index);
     final step = steps[index];
     final color = isCurrent
-        ? AppColors.amberAccent
-        : (isDone ? AppColors.statusPass : AppColors.textSecondaryDark);
+        ? AppColors.accent
+        : (isDone ? AppColors.statusPass : AppColors.secondary);
 
     return Semantics(
       button: true,
@@ -56,11 +56,11 @@ class StepThumbnailTray extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
           decoration: BoxDecoration(
             color: isCurrent
-                ? AppColors.darkSurfaceElevated
-                : AppColors.darkSurface,
+                ? AppColors.tint
+                : AppColors.surface,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(
-              color: isCurrent || isDone ? color : AppColors.darkBorder,
+              color: isCurrent || isDone ? color : AppColors.line,
               width: isCurrent ? 1.5 : 1,
             ),
           ),
@@ -99,7 +99,7 @@ class StepThumbnailTray extends StatelessWidget {
                 textAlign: TextAlign.center,
                 style: AppTypography.bodyMedium.copyWith(
                   fontWeight: FontWeight.w600,
-                  color: isCurrent ? Colors.white : AppColors.textSecondaryDark,
+                  color: isCurrent ? AppColors.ink : AppColors.secondary,
                 ),
               ),
               const SizedBox(height: 2),

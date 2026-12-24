@@ -48,6 +48,7 @@ class TestCameraPlatform extends CameraPlatform {
   bool captureFails = false;
   int captures = 0;
   int sessions = 0;
+  int openAttempts = 0;
   int releases = 0;
   CameraDescription? selectedCamera;
   bool? audioEnabled;
@@ -65,6 +66,7 @@ class TestCameraPlatform extends CameraPlatform {
     ResolutionPreset? resolutionPreset, {
     bool enableAudio = false,
   }) async {
+    openAttempts++;
     if (openError case final error?) throw error;
     selectedCamera = cameraDescription;
     audioEnabled = enableAudio;
@@ -161,6 +163,22 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('camera denial survives resume until the user retries', (tester) async {
+    camera.openError = CameraException('CameraAccessDenied', 'denied');
+    await mountCaptureScreen(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(camera.openAttempts, 1);
+    expect(find.textContaining('Chưa có quyền camera'), findsOneWidget);
+    expect(find.text('Chọn từ thư viện'), findsOneWidget);
+    camera.openError = null;
+    await tester.tap(find.text('Thử lại'));
+    await tester.pumpAndSettle();
+    expect(camera.sessions, 1);
+    expect(find.text('Thử lại'), findsNothing);
+  });
 
   testWidgets('PhotoReviewScreen displays "Chọn lại" when isFromGallery is true', (tester) async {
     await tester.pumpWidget(

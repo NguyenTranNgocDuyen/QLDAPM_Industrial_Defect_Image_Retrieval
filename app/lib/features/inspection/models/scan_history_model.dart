@@ -119,6 +119,7 @@ class ScanDateGroup {
 
 class InspectionSessionItem {
   final String sessionId;
+  final String? author;
   final DateTime? createdAt;
   final String? deviceInfo;
   final bool? hasDefect;
@@ -130,6 +131,7 @@ class InspectionSessionItem {
 
   const InspectionSessionItem({
     required this.sessionId,
+    this.author,
     this.createdAt,
     this.deviceInfo,
     this.hasDefect,
@@ -166,6 +168,7 @@ class InspectionSessionItem {
     }
 
     return InspectionSessionItem(
+      author: json['author'] as String?,
       sessionId: (json['sessionId'] ?? '').toString(),
       createdAt: parsedDate,
       deviceInfo: json['deviceInfo'] as String?,

@@ -71,7 +71,7 @@ export async function connect(service: Service) {
   );
   await db.query(readFileSync('migrations/' + service + '.sql', 'utf8'));
   if (service === 'store') {
-    if (env.KNOWLEDGE_ENABLE_PGVECTOR === '1') await db.query('create extension if not exists vector');
+    await db.query('create extension if not exists vector with schema public');
     await db.query(readFileSync('migrations/knowledge.sql', 'utf8'));
   }
 }
@@ -100,6 +100,7 @@ export async function internal(
   path: string,
   req: Pick<Request, 'headers'>,
   body?: unknown,
+  timeoutMs = 5000,
 ) {
   try {
     const res = await fetch(address(service) + path, {
@@ -112,7 +113,7 @@ export async function internal(
         'content-type': 'application/json',
       },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     const data = (await res.json()) as any;
     if (!res.ok) throw new HttpException(data, res.status);
@@ -133,6 +134,7 @@ export interface Account {
   email: string;
   name: string;
   admin: boolean;
+  otpVerified?: boolean;
 }
 export async function account(req: Request): Promise<Account> {
   if (!req.headers.authorization) throw new UnauthorizedException();

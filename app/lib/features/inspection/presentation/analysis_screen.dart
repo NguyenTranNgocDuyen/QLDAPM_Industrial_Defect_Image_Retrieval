@@ -1,27 +1,22 @@
-import 'dart:math';
 import 'package:flutter/material.dart';
+import '../../../core/request_id.dart';
 import '../../../core/theme/app_colors.dart';
 import '../data/damage_api.dart';
 import '../models/capture_condition.dart';
 import 'result_screen.dart';
 
-String _generateUuidV4() {
-  final rnd = Random.secure();
-  final bytes = List<int>.generate(16, (_) => rnd.nextInt(256));
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
-  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}';
-}
-
 class AnalysisScreen extends StatefulWidget {
   final String deviceName;
   final String deviceImei;
+  final String? roundId;
+  final bool intake;
   final Map<InspectionStepType, String> capturedImages;
   const AnalysisScreen({
     super.key,
     required this.deviceName,
     required this.deviceImei,
+    this.roundId,
+    this.intake = false,
     this.capturedImages = const {},
   });
   @override
@@ -37,7 +32,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
   Future<void> _analyze() async {
     setState(() => _running = true);
     final results = <InspectionStepType, Map<String, dynamic>>{};
-    final sessionId = _generateUuidV4();
+    final sessionId = newRequestId();
     for (final entry in widget.capturedImages.entries) {
       if (!mounted) return;
       final elapsed = Stopwatch()..start();
@@ -53,7 +48,9 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
           entry.value,
           entry.key.name,
           sessionId: sessionId,
+          roundId: widget.roundId,
           deviceInfo: widget.deviceName,
+          intake: widget.intake,
         );
         debugPrint(
           '[DamageApi] ${entry.key.name}: hoàn tất sau ${elapsed.elapsedMilliseconds} ms, '
@@ -85,6 +82,42 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
       setState(() => _done++);
     }
     if (!mounted) return;
+    if (widget.intake) {
+      if (results.values.every((result) => result['scanId'] is String)) {
+        Navigator.of(context).pop(results.values.toList());
+      } else {
+        setState(() {
+          _running = false;
+          _done = 0;
+          _phase = 'Chưa lưu đủ hai ảnh. Vui lòng kiểm tra kết nối và thử lại.';
+        });
+      }
+      return;
+    }
+    if (widget.roundId != null) {
+      final failed = results.values.where((r) => r['scanId'] == null).length;
+      if (failed > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              failed == results.length
+                  ? 'Chưa lưu được ảnh. Hãy kiểm tra kết nối và quyền phụ trách.'
+                  : 'Một số ảnh chưa được lưu. Bạn có thể chụp lại trong công việc.',
+            ),
+          ),
+        );
+      }
+      if (failed < results.length) {
+        Navigator.of(context).pop(true);
+      } else {
+        setState(() {
+          _running = false;
+          _done = 0;
+          _phase = 'Chưa lưu được kết quả';
+        });
+      }
+      return;
+    }
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (_) => ResultScreen(
@@ -104,7 +137,7 @@ class _AnalysisScreenState extends State<AnalysisScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: AppColors.darkCanvas,
+    backgroundColor: AppColors.canvas,
     appBar: AppBar(title: Text(widget.deviceName)),
     body: SafeArea(
       child: ListView(

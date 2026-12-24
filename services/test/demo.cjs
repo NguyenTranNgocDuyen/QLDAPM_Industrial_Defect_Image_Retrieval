@@ -58,7 +58,7 @@ async function seed() {
           } while (accounts.some((account) => account.email === email));
         }
         await client.query(
-          "update accounts set email=$1,password=$2 where id=$3",
+          "update accounts set email=$1,password=$2,password_revision=password_revision+1 where id=$3",
           [email, await encode(password), row.id],
         );
       }

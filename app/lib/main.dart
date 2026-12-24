@@ -1,42 +1,62 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/theme/app_theme.dart';
-import 'features/inspection/presentation/capture_screen.dart';
-import 'features/keyboard_inspection/presentation/keyboard_capture_screen.dart';
+import 'core/services/session.dart';
+import 'visuals.dart';
+import 'auth.dart';
+import 'workspace.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(
-    const ProviderScope(
-      child: CosmeticInspectorApp(),
-    ),
-  );
+  runApp(const ProviderScope(child: CosmeticInspectorApp()));
+  Session.restore();
 }
 
 class CosmeticInspectorApp extends StatelessWidget {
   const CosmeticInspectorApp({super.key});
-
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Cosmetic Inspector',
+  Widget build(BuildContext context) => ValueListenableBuilder<Json?>(
+    valueListenable: Session.state,
+    builder: (context, data, _) => MaterialApp(
+      key: ValueKey((
+        data?['user']?['id'],
+        data?['store']?['id'],
+        data?['store']?['role'],
+      )),
+      title: 'Defect',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      darkTheme: AppTheme.darkTheme,
-      themeMode: ThemeMode.dark, // Lab tool mặc định nền tối xám than
-      home: const InspectionHomeScreen(),
-    );
-  }
-}
-
-class InspectionHomeScreen extends StatelessWidget {
-  const InspectionHomeScreen({super.key});
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Kiểm tra ngoại quan')),
-    body: Center(child: Wrap(spacing: 12, runSpacing: 12, children: [
-      FilledButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CaptureScreen())), icon: const Icon(Icons.phone_android), label: const Text('Kiểm tra điện thoại')),
-      OutlinedButton.icon(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const KeyboardCaptureScreen())), icon: const Icon(Icons.keyboard), label: const Text('Kiểm tra bàn phím')),
-    ])),
+      themeMode: ThemeMode.light,
+      home: data == null
+          ? ValueListenableBuilder(
+              valueListenable: Session.error,
+              builder: (context, error, _) => Scaffold(
+                body: Center(
+                  child: error == null
+                      ? const CircularProgressIndicator()
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Brand(),
+                            gap,
+                            Text(error),
+                            gap,
+                            FilledButton(
+                              onPressed: Session.restore,
+                              child: const Text('Thử lại'),
+                            ),
+                            TextButton(
+                              onPressed: Session.clear,
+                              child: const Text('Đăng nhập lại'),
+                            ),
+                          ],
+                        ),
+                ),
+              ),
+            )
+          : data['user'] == null
+          ? const AuthScreen()
+          : Workspace(data: data),
+    ),
   );
 }

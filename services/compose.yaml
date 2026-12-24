@@ -12,7 +12,7 @@ services:
       interval: 2s
       retries: 20
   store-db:
-    image: ${STORE_DB_IMAGE:-postgres:17}
+    image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: store
       POSTGRES_PASSWORD: ${STORE_PASSWORD:?run npm run setup}
@@ -31,6 +31,16 @@ services:
     volumes: [inspection-data:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U inspection"]
+      interval: 2s
+      retries: 20
+  otp-redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports: ["127.0.0.1:16379:6379"]
+    volumes: [otp-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
       interval: 2s
       retries: 20
   kafka:
@@ -77,5 +87,6 @@ volumes:
   identity-data:
   store-data:
   inspection-data:
+  otp-data:
   kafka-data:
 

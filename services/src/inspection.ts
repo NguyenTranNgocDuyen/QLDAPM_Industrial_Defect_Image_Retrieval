@@ -61,7 +61,16 @@ const legacyScope = `store=$1 and ($2::uuid is null or (account=$2 and (round_id
   select 1 from inspection_rounds r join inspection_tasks t on t.id=r.task
   where r.id=inspections.round_id and t.store=$1 and t.assignee=$2))))`;
 const scope = `${legacyScope} and not exists (
-  select 1 from intake_photos p where p.inspection_id=inspections.id)`;
+  select 1 from intake_photos p where p.inspection_id=inspections.id and p.receipt_id is null)`;
+const historyDevice = `coalesce((select r.device from intake_photos p
+  join intake_receipts r on r.id=p.receipt_id where p.inspection_id=inspections.id),device)`;
+const phoneHistory = `eligible as not materialized (
+  select * from inspections where ${scope} and kind='phone'
+), batches as (
+  select account,batch,max(created) as created,count(*)::int as scans,
+    count(*) filter(where result->>'hasDefect'='true')::int as defects
+  from eligible group by account,batch
+)`;
 
 // The final check locks the same task row that reassignment updates. Read the
 // latest round in a second statement so a completed reassignment is visible.
@@ -369,7 +378,7 @@ export class Inspection {
     );
     const recent = (
       await db.query(
-        `select id,kind,device,created,author,result->>'status' status,result->'hasDefect' defect from inspections where ${scope} order by created desc limit 6`,
+        `select id,kind,${historyDevice} as device,created,author,result->>'status' status,result->'hasDefect' defect from inspections where ${scope} order by created desc limit 6`,
         params,
       )
     ).rows;
@@ -380,7 +389,9 @@ export class Inspection {
     const offset = historyOffset(page);
     return (
       await db.query(
-        `select ${day}::text as date,count(distinct(account,batch))::int "sessionCount",count(*)::int "scanCount",count(*) filter(where (result->>'hasDefect')::boolean)::int "hasDefectCount" from inspections where ${scope} and kind='phone' group by 1 order by 1 desc limit $3 offset $4`,
+        `with ${phoneHistory}
+         select ${day}::text as date,count(*)::int "sessionCount",sum(scans)::int "scanCount",sum(defects)::int "hasDefectCount"
+         from batches group by 1 order by 1 desc limit $3 offset $4`,
         [...params, offset === null ? null : historyPageSize, offset ?? 0],
       )
     ).rows;
@@ -397,13 +408,13 @@ export class Inspection {
     return sessions(
       (
         await db.query(
-          `with eligible as not materialized (
-             select * from inspections where ${scope} and kind='phone' and ($3::text is null or ${day}::text=$3)
-           ), page as (
-             select account,batch from eligible group by account,batch
-             order by max(created) desc,account,batch limit $4 offset $5
+          `with ${phoneHistory}, page as (
+             select account,batch from batches where ($3::text is null or ${day}::text=$3)
+             order by created desc,account,batch limit $4 offset $5
            )
-           select e.* from eligible e join page using(account,batch)
+           select e.*,coalesce(r.device,e.device) as device from eligible e join page using(account,batch)
+           left join intake_photos p on p.inspection_id=e.id
+           left join intake_receipts r on r.id=p.receipt_id
            order by e.created desc,e.account,e.batch,e.id`,
           [...params, date || null, offset === null ? null : historyPageSize, offset ?? 0],
         )
@@ -437,7 +448,7 @@ export class Inspection {
     ).rows[0].n;
     const rows = (
       await db.query(
-        `select * from inspections where ${filter} order by created ${q.sortDir === 'asc' ? 'asc' : 'desc'},id limit $5 offset $6`,
+        `select inspections.*,${historyDevice} as device from inspections where ${filter} order by created ${q.sortDir === 'asc' ? 'asc' : 'desc'},id limit $5 offset $6`,
         [...values, size, page * size],
       )
     ).rows;
@@ -455,9 +466,10 @@ export class Inspection {
     const { user, params } = await context(req);
     const row = (
       await db.query(
-        `select inspections.*,(p.inspection_id is not null) as intake from inspections
+        `select inspections.*,coalesce(r.device,inspections.device) as device,(p.inspection_id is not null) as intake from inspections
         left join intake_photos p on p.inspection_id=inspections.id
-        where inspections.id=$3 and kind=$4 and (
+        left join (select id,device from intake_receipts) r on r.id=p.receipt_id
+        where inspections.id=$3 and inspections.kind=$4 and (
           (p.inspection_id is null and ${legacyScope}) or
           (p.inspection_id is not null and store=$1 and (account=$5 or p.receipt_id is not null)))`,
         [...params, uuid(id), kind, user.id],

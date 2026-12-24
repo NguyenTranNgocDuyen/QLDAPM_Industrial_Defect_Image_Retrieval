@@ -40,20 +40,26 @@ extension _Management on _WorkspaceState {
               problem = '';
             });
             try {
-              final body = <String, dynamic>{
-                ...extra,
-                for (final entry in controllers.entries)
-                  entry.key: entry.value.text,
-              };
               if (controllers.entries.any(
                 (e) => e.key != 'contact' && e.value.text.trim().isEmpty,
               )) {
                 throw const ApiError('Vui lòng điền các trường bắt buộc.');
               }
+              final confirmation = controllers['passwordConfirmation'];
+              if (confirmation != null &&
+                  confirmation.text != controllers['password']?.text) {
+                throw const ApiError('Mật khẩu xác nhận không khớp.');
+              }
               final reason = controllers['reason']?.text.trim();
               if (reason != null && reason.length > 500) {
                 throw const ApiError('Lý do tối đa 500 ký tự.');
               }
+              final body = <String, dynamic>{
+                ...extra,
+                for (final entry in controllers.entries)
+                  if (entry.key != 'passwordConfirmation')
+                    entry.key: entry.value.text,
+              };
               await Session.api(url, body, method);
               if (ctx.mounted) Navigator.pop(ctx, true);
             } catch (e) {
@@ -84,10 +90,15 @@ extension _Management on _WorkspaceState {
                         switch (key) {
                           'email' => Icons.alternate_email,
                           'contact' => Icons.call_outlined,
-                          'password' || 'current' => Icons.lock_outline,
+                          'password' ||
+                          'current' ||
+                          'passwordConfirmation' => Icons.lock_outline,
                           _ => Icons.edit_outlined,
                         },
-                        secret: key == 'password' || key == 'current',
+                        secret:
+                            key == 'password' ||
+                            key == 'current' ||
+                            key == 'passwordConfirmation',
                         type: key == 'email'
                             ? TextInputType.emailAddress
                             : null,
@@ -149,6 +160,7 @@ extension _Management on _WorkspaceState {
           [
             ('current', 'Mật khẩu hiện tại', ''),
             ('password', 'Mật khẩu mới (từ 6 ký tự)', ''),
+            ('passwordConfirmation', 'Xác nhận mật khẩu mới', ''),
           ],
           description:
               'Bạn sẽ đăng xuất trên mọi thiết bị sau khi đổi mật khẩu.',

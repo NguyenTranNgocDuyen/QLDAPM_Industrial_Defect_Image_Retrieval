@@ -8,6 +8,87 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  testWidgets('Changing password requires a matching confirmation', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    FlutterSecureStorage.setMockInitialValues({});
+    final passwordChanges = <Json>[];
+    await http.runWithClient(
+      () async {
+        await Session.clear();
+        await Session.accept({'token': 'mock'});
+        await tester.pumpWidget(const CosmeticInspectorApp());
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Tài khoản').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Đổi mật khẩu'));
+        await tester.pumpAndSettle();
+
+        Finder field(String label) => find.widgetWithText(TextField, label);
+        final confirmation = field('Xác nhận mật khẩu mới');
+        final confirm = find.widgetWithText(FilledButton, 'Xác nhận');
+        expect(tester.widget<TextField>(confirmation).obscureText, isTrue);
+        await tester.enterText(field('Mật khẩu hiện tại'), 'current-password');
+        await tester.enterText(
+          field('Mật khẩu mới (từ 6 ký tự)'),
+          'new-password',
+        );
+
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(find.text('Vui lòng điền các trường bắt buộc.'), findsOneWidget);
+        expect(passwordChanges, isEmpty);
+
+        await tester.enterText(confirmation, 'different-password');
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(find.text('Mật khẩu xác nhận không khớp.'), findsOneWidget);
+        expect(passwordChanges, isEmpty);
+
+        await tester.enterText(confirmation, 'new-password');
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(passwordChanges, [
+          {'current': 'current-password', 'password': 'new-password'},
+        ]);
+        expect(Session.signedIn, isFalse);
+        expect(find.byType(AlertDialog), findsNothing);
+      },
+      () => MockClient((request) async {
+        final Object response;
+        switch (request.url.path) {
+          case '/api/me/store':
+            response = {
+              'user': {
+                'id': 'guest',
+                'name': 'QA',
+                'email': 'qa@example.test',
+                'admin': false,
+                'otpVerified': false,
+              },
+              'store': null,
+            };
+          case '/api/auth/change-password':
+            expect(request.method, 'POST');
+            passwordChanges.add(jsonDecode(request.body) as Json);
+            response = {'ok': true};
+          default:
+            fail('Unexpected request ${request.url.path}');
+        }
+        return http.Response(
+          jsonEncode(response),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+  });
+
   testWidgets('Guest submits a store application and admin reviews it', (
     tester,
   ) async {

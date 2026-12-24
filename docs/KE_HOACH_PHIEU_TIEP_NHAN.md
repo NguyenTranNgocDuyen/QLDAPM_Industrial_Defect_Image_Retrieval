@@ -9,6 +9,10 @@
 
 Phiếu đã xác nhận giữ nguyên tình trạng tại thời điểm tiếp nhận. Cửa hàng truy xuất bằng mã phiếu, tên thiết bị hoặc người tiếp nhận. Vấn đề khách báo và kết luận ngoại quan có trường riêng. Kiểm tra chức năng, báo giá và giao sửa nằm ngoài phạm vi triển khai này.
 
+## Phân công xử lý phiếu
+
+Phiếu mới ở trạng thái **Đang xử lý**, do nhân viên tiếp nhận phụ trách. Nhân viên mở **Phiếu tiếp nhận → Công việc của tôi** để hoàn thành trực tiếp hoặc trả lại công việc kèm lý do. Chủ cửa hàng mở bộ lọc **Chưa giao**, xem lý do trong chi tiết phiếu và chọn **Giao việc** cho một nhân viên đang hoạt động. Nhân viên mới nhận được thông báo và thấy phiếu trong danh sách của mình. Chi tiết phiếu lưu người tiếp nhận ban đầu và lịch sử các lần trả lại, giao lại, hoàn thành.
+
 ## Triển khai
 
 | Bước | Thay đổi | Nghiệm thu |

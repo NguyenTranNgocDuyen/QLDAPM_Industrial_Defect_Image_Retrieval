@@ -45,10 +45,8 @@ import {
 import {
   chooseQuotes,
   chunkSections,
-  cosine,
   embeddingProfile,
   providerConfigured,
-  validEmbedding,
   vectors,
 } from "./knowledge-ai";
 
@@ -198,7 +196,7 @@ const mode = (m: unknown) => {
 type QueryPrice = { device?: string; service?: string; grade?: string };
 const variantSuffix =
   /^(?:pro|max|promax|mini|plus|ultra|lite|fe|se|air|[45]g|edge|neo|prime|fold|flip|s|e)$/;
-function resolvePriceQuery(q: string, input: unknown) {
+export function resolvePriceQuery(q: string, input: unknown) {
   if (input != null && (typeof input !== "object" || Array.isArray(input)))
     throw new BadRequestException("Lựa chọn không hợp lệ.");
   const all = cat(),
@@ -243,7 +241,10 @@ function resolvePriceQuery(q: string, input: unknown) {
     const unique = new Set(longest.map((x) => x.value));
     if (unique.size === 1) selected[k] = [...unique][0];
   }
-  return { selected, unknownVariant };
+  const familyDevices = selected.device
+    ? []
+    : all.device.filter((device) => words.includes(norm(device).split(" ")[0]));
+  return { selected, unknownVariant, familyDevices };
 }
 export function selection(q: string, input: unknown): QueryPrice {
   return resolvePriceQuery(q, input).selected;
@@ -264,32 +265,42 @@ export function documentQuestion(question: string, priceSelection: QueryPrice) {
     /\b(?:gia(?: the nao)?|bao nhieu(?: tien| dong| vnd)?)$/.test(prefix);
   return asksPrice ? remainder : question;
 }
+const priceFields = `select p.id,p.device,p.service,p.grade,p.part_vnd,p.labor_vnd,
+  p.effective_from::text as effective_from`;
+const priceFilter = `where p.store_id=$1 and p.effective_from <= $2::date
+  and (p.effective_to>$2::date or p.effective_to is null)
+  and ($3::text[] is null or p.device=any($3))
+  and ($4::text is null or p.service=$4) and ($5::text is null or p.grade=$5)`;
+const priceOrder = "order by p.device,p.service,p.grade,p.id";
+
 async function price(
   a: Access,
   query: ReturnType<typeof resolvePriceQuery>,
+  question: string,
   day: string,
   offset: number,
 ) {
-  const { selected: s, unknownVariant } = query;
+  const { selected: s, unknownVariant, familyDevices } = query;
   if (unknownVariant)
     return { status: "not_found", reason: "unknown_variant", selection: s };
   const missing = (["device", "service", "grade"] as const).filter(
     (k) => !s[k],
   );
-  const { rows } = await db.query(
-    `select id,device,service,grade,part_vnd,labor_vnd,effective_from::text as effective_from
-    from repair_price_items where store_id=$1 and effective_from <= $2::date and (effective_to>$2::date or effective_to is null)
-    and ($3::text is null or device=$3) and ($4::text is null or service=$4) and ($5::text is null or grade=$5)
-    order by device,service,grade limit 21 offset $6`,
-    [
-      a.store,
-      day,
-      s.device ?? null,
-      s.service ?? null,
-      s.grade ?? null,
-      missing.length ? offset : 0,
-    ],
-  );
+  const params = [
+    a.store,
+    day,
+    s.device ? [s.device] : familyDevices.length ? familyDevices : null,
+    s.service ?? null,
+    s.grade ?? null,
+  ];
+  const pageOffset = missing.length ? offset : 0;
+  const ranked = missing.length && providerConfigured()
+    ? await rankedPriceOptions(question, params, pageOffset)
+    : null;
+  const rows = ranked ?? (await db.query(
+    `${priceFields} from repair_price_items p ${priceFilter} ${priceOrder} limit 21 offset $6`,
+    [...params, pageOffset],
+  )).rows;
   if (!rows.length) return { status: "not_found", selection: s };
   const singlePackage =
     missing.length === 1 &&
@@ -329,6 +340,37 @@ async function price(
     },
   };
 }
+
+async function rankedPriceOptions(
+  question: string,
+  params: Array<string | string[] | null>,
+  offset: number,
+) {
+  const candidates = `from repair_price_items p
+    left join repair_price_embeddings e on e.store_id=p.store_id and e.device=p.device
+      and e.service=p.service and e.grade=p.grade and e.embedding_model=$6
+    ${priceFilter}`;
+  const filters = [...params, embeddingProfile()];
+  const { rows: [coverage] } = await db.query(
+    `select count(*)::int as total, bool_and(indexed) as complete
+     from (select e.embedding is not null as indexed ${candidates}) candidates`,
+    filters,
+  );
+  if (coverage.total <= 1 || !coverage.complete) return null;
+  let query: number[];
+  try {
+    [query] = await vectors([question], "query", AbortSignal.timeout(4000));
+  } catch {
+    return null;
+  }
+  return (await db.query(
+    `${priceFields} ${candidates}
+     order by case when bool_and(e.embedding is not null) over ()
+       then e.embedding::public.vector operator(public.<=>) $7::public.vector end, p.device,p.service,p.grade,p.id
+     limit 21 offset $8`,
+    [...filters, JSON.stringify(query), offset],
+  )).rows;
+}
 const scopedChunks = `from knowledge_chunks c join knowledge_document_versions v on v.id=c.version_id
  join knowledge_documents d on d.id=v.document_id and d.store_id=v.store_id where d.store_id=$1
  and exists(select 1 from members m where m.store=d.store_id and m.account=$2 and m.active and (m.role='owner' or d.visibility='staff'))
@@ -341,7 +383,6 @@ type Source = {
   version_no: number;
   section_path: string;
   content: string;
-  embedding?: number[];
   score?: number;
 };
 async function documentAnswer(
@@ -371,30 +412,11 @@ async function documentAnswer(
     const threshold = Number(env.KNOWLEDGE_MIN_COSINE || ".35");
     if (!Number.isFinite(threshold) || threshold < -1 || threshold > 1)
       throw new Error("Invalid threshold");
-    let scored: Source[];
-    if (env.KNOWLEDGE_ENABLE_PGVECTOR === "1") {
-      scored = (
-        await db.query(
-          sql +
-            ", 1-(c.embedding::vector <=> $4::vector) as score " +
-            scopedChunks +
-            " order by c.embedding::vector <=> $4::vector,c.id limit 5",
-          [...params, "[" + query.join(",") + "]"],
-        )
-      ).rows;
-    } else {
-      const result = await db.query(
-        sql + ",c.embedding " + scopedChunks + " order by c.id limit 2001",
-        params,
-      );
-      if (result.rows.length > 2000)
-        return { status: "unavailable" } as DocResult;
-      scored = (result.rows as Source[])
-        .filter((r) => validEmbedding(r.embedding))
-        .map((r) => ({ ...r, score: cosine(query, r.embedding!) }))
-        .sort((x, y) => y.score - x.score || x.id.localeCompare(y.id))
-        .slice(0, 5);
-    }
+    const scored = (await db.query<Source>(
+      sql + ", 1-(c.embedding::public.vector operator(public.<=>) $4::public.vector) as score " + scopedChunks +
+        " order by c.embedding::public.vector operator(public.<=>) $4::public.vector,c.id limit 5",
+      [...params, JSON.stringify(query)],
+    )).rows;
     const hits = scored.filter((r) => Number(r.score) >= threshold);
     if (!hits.length) return { status: "not_found" } as DocResult;
     // Permissions/version may have changed while embedding. Check each candidate before submitting source text.
@@ -1098,7 +1120,7 @@ export class KnowledgeController {
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000)
       throw new BadRequestException("Vị trí gợi ý không hợp lệ.");
     const [p, d] = await Promise.all([
-      query ? price(a, query, day, offset) : null,
+      query ? price(a, query, question, day, offset) : null,
       kind === "price" ? null : documentAnswer(a, question, query?.selected),
     ]);
     await role(db, a.store, a.user.id);
@@ -1205,6 +1227,41 @@ async function runJob() {
     );
   }
 }
+async function indexPriceEmbeddings() {
+  const profile = embeddingProfile();
+  const { rows } = await db.query<{
+    store_id: string;
+    device: string;
+    service: string;
+    grade: string;
+  }>(
+    `select distinct p.store_id,p.device,p.service,p.grade from repair_price_items p
+     where not exists (
+       select 1 from repair_price_embeddings e where e.store_id=p.store_id
+         and e.device=p.device and e.service=p.service and e.grade=p.grade
+         and e.embedding_model=$1
+     ) order by p.store_id,p.device,p.service,p.grade limit 12`,
+    [profile],
+  );
+  if (!rows.length) return;
+  const embeddings = await vectors(
+    rows.map(({ device, service, grade }) =>
+      `Mẫu máy: ${norm(device)}\nDịch vụ sửa chữa: ${norm(service)}\nLoại linh kiện: ${norm(grade)}`,
+    ),
+    "document",
+    AbortSignal.timeout(15_000),
+  );
+  await transaction(async (c) => {
+    for (const [i, row] of rows.entries()) {
+      await c.query(
+        `insert into repair_price_embeddings(store_id,device,service,grade,embedding_model,embedding)
+         values($1,$2,$3,$4,$5,$6) on conflict do nothing`,
+        [row.store_id, row.device, row.service, row.grade, profile, embeddings[i]],
+      );
+    }
+  });
+}
+
 export function startKnowledge() {
   const tick = async () => {
     if (working || !providerConfigured()) return;
@@ -1218,4 +1275,16 @@ export function startKnowledge() {
     }
   };
   setInterval(() => void tick(), 1500).unref();
+
+  const indexPrices = async () => {
+    let delay = 10_000;
+    try {
+      if (providerConfigured()) await indexPriceEmbeddings();
+    } catch {
+      delay = 60_000;
+      console.warn("Price embedding indexing temporarily unavailable");
+    }
+    setTimeout(() => void indexPrices(), delay).unref();
+  };
+  void indexPrices();
 }

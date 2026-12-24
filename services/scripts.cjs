@@ -41,6 +41,8 @@ if (command === 'setup') {
       if (name !== 'identity')
         for (const key of [
           'OTP_KEY',
+          'OTP_REDIS_URL',
+          'OTP_REDIS_PREFIX',
           'BREVO_MAIL_API_KEY',
           'BREVO_SENDER_EMAIL',
         ])

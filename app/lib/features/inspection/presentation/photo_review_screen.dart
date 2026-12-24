@@ -27,7 +27,7 @@ class PhotoReviewScreen extends StatelessWidget {
         : 'Ảnh $sideLabel vừa chụp';
 
     return Scaffold(
-      backgroundColor: AppColors.darkCanvas,
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(title: Text('Xem lại · $sideLabel')),
       body: SafeArea(
         child: Column(

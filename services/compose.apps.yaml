@@ -20,12 +20,15 @@ services:
       DB_HOST: identity-db
       IDENTITY_PASSWORD: ${IDENTITY_PASSWORD:?}
       OTP_KEY: ${OTP_KEY:?}
+      OTP_REDIS_URL: ${OTP_REDIS_URL:-redis://otp-redis:6379}
+      OTP_REDIS_PREFIX: ${OTP_REDIS_PREFIX:-defect:otp:}
       GOOGLE_SERVER_CLIENT_ID: ${GOOGLE_SERVER_CLIENT_ID:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
       BREVO_MAIL_API_KEY: ${BREVO_MAIL_API_KEY:-}
       BREVO_SENDER_EMAIL: ${BREVO_SENDER_EMAIL:-}
     depends_on:
       identity-db: {condition: service_healthy}
+      otp-redis: {condition: service_healthy}
   store:
     <<: *service
     command: ["store"]
@@ -37,7 +40,6 @@ services:
       KNOWLEDGE_GEMINI_API_KEY: ${KNOWLEDGE_GEMINI_API_KEY:-}
       KNOWLEDGE_EMBED_MODEL: ${KNOWLEDGE_EMBED_MODEL:-gemini-embedding-2}
       KNOWLEDGE_GENERATION_MODEL: ${KNOWLEDGE_GENERATION_MODEL:-gemini-3.5-flash-lite}
-      KNOWLEDGE_ENABLE_PGVECTOR: ${KNOWLEDGE_ENABLE_PGVECTOR:-0}
       KNOWLEDGE_MIN_COSINE: ${KNOWLEDGE_MIN_COSINE:-0.35}
       KNOWLEDGE_CATALOG_JSON: ${KNOWLEDGE_CATALOG_JSON:-}
     depends_on:

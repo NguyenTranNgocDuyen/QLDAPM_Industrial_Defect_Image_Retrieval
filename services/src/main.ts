@@ -4,11 +4,14 @@ import {
   Module,
   Controller,
   Get,
+  Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { connect, db, env, ports, Service } from './common';
 import { Identity } from './identity';
+import { OtpStore } from './otp-store';
+import { startApplicationMail } from './store-application-mail';
 import { Stores } from './store';
 import { KnowledgeController, startKnowledge } from './knowledge';
 import { Notifications, startReminders } from './notifications';
@@ -31,9 +34,12 @@ if (name === 'identity' && (!env.OTP_KEY || env.OTP_KEY.length < 32))
   throw Error('Configure OTP_KEY');
 @Controller()
 class Health {
+  constructor(@Optional() private readonly otp?: OtpStore) {}
+
   @Get('ready') async ready() {
     try {
       await db.query('select 1');
+      await this.otp?.ready();
       return { status: 'UP' };
     } catch {
       throw new ServiceUnavailableException();
@@ -41,7 +47,10 @@ class Health {
   }
 }
 @Module({
-  providers: name === 'inspection' ? [NotificationDelivery, NotificationPush] : [],
+  providers: [
+    ...(name === 'identity' ? [OtpStore] : []),
+    ...(name === 'inspection' ? [NotificationDelivery, NotificationPush] : []),
+  ],
   controllers:
     name === 'gateway'
       ? []
@@ -60,7 +69,7 @@ async function start() {
     logger: ['warn', 'error'],
   });
   app.disable('x-powered-by');
-  if (name === 'inspection') app.enableShutdownHooks();
+  if (name === 'identity' || name === 'inspection') app.enableShutdownHooks();
   if (name === 'gateway') gateway(app);
   else
     app.use((req: Request, res: Response, next: NextFunction) => {
@@ -72,7 +81,10 @@ async function start() {
     });
   await app.listen(Number(env.PORT || ports[name]), env.HOST || '127.0.0.1');
   if (name === 'inspection') startReminders();
-  if (name === 'store') startKnowledge();
+  if (name === 'store') {
+    startKnowledge();
+    startApplicationMail();
+  }
   console.log(name, 'ready');
 }
 start().catch((e) => {

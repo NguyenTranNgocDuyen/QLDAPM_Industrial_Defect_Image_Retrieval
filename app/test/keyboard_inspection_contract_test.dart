@@ -99,10 +99,48 @@ void main() {
     addTearDown(api.close);
     expect(api.assetUrl(publicAsset), 'http://10.0.2.2:8080$publicAsset');
     expect(
-      api.assetUrl('/api/keyboard-assets/12345678-1234-5678-1234-567812345678/source.png'),
+      api.assetUrl(
+        '/api/keyboard-assets/12345678-1234-5678-1234-567812345678/source.png',
+      ),
       'http://10.0.2.2:8080$publicAsset',
     );
     expect(api.assetUrl(null), '');
+  });
+
+  test('sends the reference separately and reads Gemini evidence', () async {
+    final referenceUrl = publicAsset.replaceFirst(
+      'source.png',
+      'reference.png',
+    );
+    final client = MockClient((request) async {
+      expect(request.url.path, '/api/keyboard-inspections');
+      expect(request.body, contains('name="image"'));
+      expect(request.body, contains('name="reference"'));
+      expect(request.body, contains('name="roundId"'));
+      return http.Response(
+        jsonEncode({
+          'inspectionId': 'gemini-scan',
+          'status': 'completed',
+          'hasDefect': true,
+          'analysis': {'provider': 'gemini'},
+          'assets': {'referenceImage': referenceUrl},
+          'defects': [
+            {'type': 'wrong_keycap', 'keyLabel': 'Q', 'observedLabel': 'W'},
+          ],
+        }),
+        200,
+      );
+    });
+    final api = KeyboardInspectionApi(client: client);
+    addTearDown(api.close);
+    final result = await api.inspectBytes(
+      [1],
+      roundId: 'round',
+      referenceBytes: [2],
+    );
+    expect(result.referenceImageUrl, referenceUrl);
+    expect(result.analysisProvider, 'gemini');
+    expect(result.defects.single['observedLabel'], 'W');
   });
 
   test(

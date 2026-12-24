@@ -58,12 +58,15 @@ class KeyboardLocalizationResult {
 
 class KeyboardInspectionResult {
   final String inspectionId;
+  final String? author, created, deviceName;
   final String status;
   final bool hasDefect;
   final bool needsReview;
   final String? sourceImageUrl;
   final String? imageUrl;
   final String? annotatedImageUrl;
+  final String? referenceImageUrl;
+  final String? analysisProvider;
   final String? rectifiedKeyboardImageUrl;
   final String? localizationDebugImageUrl;
   final String? keyGridDebugImageUrl;
@@ -73,12 +76,17 @@ class KeyboardInspectionResult {
 
   const KeyboardInspectionResult({
     required this.inspectionId,
+    this.author,
+    this.created,
+    this.deviceName,
     required this.status,
     required this.hasDefect,
     required this.needsReview,
     this.sourceImageUrl,
     this.imageUrl,
     this.annotatedImageUrl,
+    this.referenceImageUrl,
+    this.analysisProvider,
     this.rectifiedKeyboardImageUrl,
     this.localizationDebugImageUrl,
     this.keyGridDebugImageUrl,
@@ -86,6 +94,16 @@ class KeyboardInspectionResult {
     required this.reasons,
     required this.defects,
   });
+
+  static List<String> geminiErrorCodes(Iterable<String> reasons) {
+    // Older results stored the HTTP status inside the error message.
+    final http503 = RegExp(r'\bHTTP 503\b');
+    return reasons.any(
+          (reason) => reason.trim() == '503' || http503.hasMatch(reason),
+        )
+        ? const ['503']
+        : const [];
+  }
 
   factory KeyboardInspectionResult.fromJson(Map<String, dynamic> json) {
     final summary = (json['summary'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -95,23 +113,33 @@ class KeyboardInspectionResult {
     final assets = (json['assets'] as Map?)?.cast<String, dynamic>() ?? {};
     final rawLocalization = (json['localization'] as Map?)
         ?.cast<String, dynamic>();
+    final status = json['status'] as String? ?? 'processing_error';
+    final analysisProvider = (json['analysis'] as Map?)?['provider'] as String?;
+    final reasons = ((summary['reasons'] as List?) ?? [])
+        .map((value) => '$value')
+        .toList();
     return KeyboardInspectionResult(
+      author: json['author'],
+      created: json['createdAt'],
+      deviceName: json['deviceInfo'] as String?,
       inspectionId: json['inspectionId'] as String? ?? '',
-      status: json['status'] as String? ?? 'processing_error',
+      status: status,
       hasDefect: json['hasDefect'] == true,
       needsReview: summary['needsReview'] == true,
       sourceImageUrl: source['url'] as String?,
       imageUrl: display['url'] as String?,
       annotatedImageUrl: assets['annotatedImage'] as String?,
+      referenceImageUrl: assets['referenceImage'] as String?,
+      analysisProvider: analysisProvider,
       rectifiedKeyboardImageUrl: assets['rectifiedKeyboardImage'] as String?,
       localizationDebugImageUrl: assets['localizationDebugImage'] as String?,
       keyGridDebugImageUrl: assets['keyGridDebugImage'] as String?,
       localization: rawLocalization == null
           ? null
           : KeyboardLocalizationResult.fromJson(rawLocalization),
-      reasons: ((summary['reasons'] as List?) ?? [])
-          .map((value) => '$value')
-          .toList(),
+      reasons: status == 'processing_error' && analysisProvider == 'gemini'
+          ? geminiErrorCodes(reasons)
+          : reasons,
       defects: ((json['defects'] as List?) ?? [])
           .map((value) => (value as Map).cast<String, dynamic>())
           .toList(),

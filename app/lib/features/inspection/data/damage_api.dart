@@ -1,3 +1,4 @@
+import '../../../core/services/session.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -15,34 +16,11 @@ class DamageApiException implements Exception {
 }
 
 class DamageApi {
-  static const _configuredBaseUrl = String.fromEnvironment(
-    'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8080',
-  );
-
-  static String normalizeBaseUrl(String raw) {
-    var cleaned = raw.trim();
-    while (cleaned.endsWith('/')) {
-      cleaned = cleaned.substring(0, cleaned.length - 1);
-    }
-    if (cleaned.isEmpty) {
-      return 'http://10.0.2.2:8080';
-    }
-    if (!cleaned.startsWith('http://') && !cleaned.startsWith('https://')) {
-      cleaned = 'http://$cleaned';
-    }
-    final uri = Uri.tryParse(cleaned);
-    if (uri != null && !uri.hasPort && uri.scheme == 'http') {
-      // Backend Spring Boot runs on port 8080 by default
-      return 'http://${uri.host}:8080${uri.path}';
-    }
-    return cleaned;
-  }
-
-  static String get baseUrl => normalizeBaseUrl(_configuredBaseUrl);
+  static String normalizeBaseUrl(String raw) => normalizeEndpoint(raw);
+  static String get baseUrl => endpoint;
 
   final http.Client _client;
-  DamageApi({http.Client? client}) : _client = client ?? http.Client();
+  DamageApi({http.Client? client}) : _client = client ?? SessionClient();
 
   Future<void> checkConnection() async {
     try {
@@ -95,7 +73,8 @@ class DamageApi {
         return ('image/png', name);
       }
       if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
-        final name = path.toLowerCase().endsWith('.jpg') ||
+        final name =
+            path.toLowerCase().endsWith('.jpg') ||
                 path.toLowerCase().endsWith('.jpeg')
             ? path.split(RegExp(r'[\\/]')).last
             : 'image.jpg';
@@ -120,8 +99,7 @@ class DamageApi {
           bytes[5] == 0x74 &&
           bytes[6] == 0x79 &&
           bytes[7] == 0x70) {
-        final brand =
-            String.fromCharCodes(bytes.sublist(8, 12)).toLowerCase();
+        final brand = String.fromCharCodes(bytes.sublist(8, 12)).toLowerCase();
         if (brand.contains('heic') ||
             brand.contains('heif') ||
             brand.contains('mif1')) {
@@ -158,7 +136,9 @@ class DamageApi {
     bool fullSurfaceConfirmed = false,
     Uint8List? providedBytes,
     String? sessionId,
+    String? roundId,
     String? deviceInfo,
+    bool intake = false,
   }) async {
     await checkConnection();
     final request = http.MultipartRequest(
@@ -169,8 +149,10 @@ class DamageApi {
       'surface': surface,
       'fullSurfaceConfirmed': '$fullSurfaceConfirmed',
       if (aspectRatio != null) 'surfaceAspectRatio': '$aspectRatio',
-      if (sessionId != null) 'sessionId': sessionId,
-      if (deviceInfo != null) 'deviceInfo': deviceInfo,
+      'sessionId': ?sessionId,
+      'roundId': ?roundId,
+      'deviceInfo': ?deviceInfo,
+      if (intake) 'intake': 'true',
     });
     late final List<int> imageBytes;
     if (providedBytes != null && providedBytes.isNotEmpty) {
@@ -245,8 +227,10 @@ class DamageApi {
     return result;
   }
 
-  Future<List<ScanDateGroup>> getScanDates() async {
-    final uri = Uri.parse(baseUrl).resolve('/api/scans/dates');
+  Future<List<ScanDateGroup>> getScanDates({int? page}) async {
+    final uri = Uri.parse(baseUrl)
+        .resolve('/api/scans/dates')
+        .replace(queryParameters: {if (page != null) 'page': '$page'});
     late final http.Response response;
     try {
       response = await _client.get(uri).timeout(const Duration(seconds: 15));
@@ -282,11 +266,18 @@ class DamageApi {
     }
   }
 
-  Future<List<InspectionSessionItem>> getInspectionSessions({String? date}) async {
-    var uri = Uri.parse(baseUrl).resolve('/api/scans/sessions');
-    if (date != null && date.isNotEmpty) {
-      uri = uri.replace(queryParameters: {'date': date});
-    }
+  Future<List<InspectionSessionItem>> getInspectionSessions({
+    String? date,
+    int? page,
+  }) async {
+    final uri = Uri.parse(baseUrl)
+        .resolve('/api/scans/sessions')
+        .replace(
+          queryParameters: {
+            if (date != null && date.isNotEmpty) 'date': date,
+            if (page != null) 'page': '$page',
+          },
+        );
     late final http.Response response;
     try {
       response = await _client.get(uri).timeout(const Duration(seconds: 15));
@@ -312,7 +303,9 @@ class DamageApi {
       if (decoded is! List) throw const FormatException();
       return decoded
           .whereType<Map>()
-          .map((m) => InspectionSessionItem.fromJson(Map<String, dynamic>.from(m)))
+          .map(
+            (m) => InspectionSessionItem.fromJson(Map<String, dynamic>.from(m)),
+          )
           .toList();
     } catch (_) {
       throw const DamageApiException(
@@ -336,10 +329,9 @@ class DamageApi {
       'sortDir': sortDir,
       if (hasDefect != null) 'hasDefect': '$hasDefect',
     };
-    final uri = Uri.parse(baseUrl).replace(
-      path: '/api/scans',
-      queryParameters: queryParams,
-    );
+    final uri = Uri.parse(
+      baseUrl,
+    ).replace(path: '/api/scans', queryParameters: queryParams);
     late final http.Response response;
     try {
       response = await _client.get(uri).timeout(const Duration(seconds: 15));

@@ -173,7 +173,7 @@ export class NotificationDelivery
        union all
        select n.event_id,d.registration,n.created+interval '24 hours'
        from store_delivery n join notification_push_devices d
-         on d.store=n.store and d.account=n.recipient and d.role='staff'
+         on d.store=n.store and d.account=n.recipient and d.role=n.recipient_role
        where n.created > now()-interval '24 hours'
        on conflict do nothing`,
       [event.eventId],

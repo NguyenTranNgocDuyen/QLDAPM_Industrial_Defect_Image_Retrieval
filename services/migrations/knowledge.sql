@@ -57,3 +57,10 @@ create table if not exists repair_price_items (
  unique(store_id,device,service,grade,effective_from),
  foreign key(import_id,store_id) references repair_price_imports(id,store_id)
 );
+create table if not exists repair_price_embeddings (
+ store_id uuid not null references stores(id),
+ device text not null, service text not null, grade text not null,
+ embedding_model text not null,
+ embedding real[] not null check(array_length(embedding,1)=768),
+ primary key(store_id,device,service,grade,embedding_model)
+);

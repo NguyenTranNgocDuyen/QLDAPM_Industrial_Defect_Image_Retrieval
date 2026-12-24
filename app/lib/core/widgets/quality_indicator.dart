@@ -28,7 +28,7 @@ class QualityIndicatorHUD extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
-        color: AppColors.darkSurface.withValues(alpha: 0.85),
+        color: AppColors.surface.withValues(alpha: 0.85),
         borderRadius: BorderRadius.circular(4),
         border: Border.all(color: color.withValues(alpha: 0.8), width: 1),
       ),
@@ -43,12 +43,12 @@ class QualityIndicatorHUD extends StatelessWidget {
           const SizedBox(width: 5),
           Text(
             '$label: ',
-            style: AppTypography.monoSmall.copyWith(color: AppColors.textSecondaryDark),
+            style: AppTypography.monoSmall.copyWith(color: AppColors.secondary),
           ),
           Text(
             value,
             style: AppTypography.monoSmall.copyWith(
-              color: AppColors.textPrimaryDark,
+              color: AppColors.ink,
               fontWeight: FontWeight.bold,
             ),
           ),

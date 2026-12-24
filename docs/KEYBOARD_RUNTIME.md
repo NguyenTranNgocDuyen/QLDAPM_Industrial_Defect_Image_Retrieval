@@ -2,6 +2,14 @@
 
 Tài liệu này ghi nhận chính thức các **quyết định kiến trúc (Architecture Decision Records - ADR)**, chiến lược kỹ thuật, luồng dữ liệu và ranh giới trách nhiệm của tính năng **Kiểm tra Lỗi Ngoại quan Bàn phím (Keyboard Defect & Layout Inspection)** trong dự án.
 
+## Kiểm tra bàn phím bằng Gemini
+
+Đặt `GEMINI_API_KEY` trong `services/.env` rồi khởi động lại bộ dịch vụ cục bộ theo [hướng dẫn Defect Store](DEFECT_STORE.md). Worker dùng model `gemini-3.5-flash-lite` mặc định và đọc `GEMINI_MODEL` nếu được cấu hình. Khi khóa trống, worker dùng pipeline hình học hiện có cho ảnh đơn.
+
+Trong **Kiểm tra bàn phím**, chọn ảnh mẫu sạch cùng loại bàn phím nếu có, rồi chụp hoặc chọn ảnh cần kiểm tra. Ví dụ trong `datasets/keyboard/derived/key-swap-pilot/images`, chọn `002_original.png` làm ảnh mẫu và `002_swap_Q_W.png` làm ảnh kiểm tra. Kết quả dự kiến gồm hai vị trí lắp sai, Q đang gắn W và W đang gắn Q.
+
+Flutter gửi ảnh và ảnh mẫu tùy chọn đến `POST /api/keyboard-inspections`. Sau khi kiểm tra chất lượng, worker gửi ảnh sang Gemini và kiểm tra cấu trúc phản hồi. Kết quả dùng ba mã `missing_key`, `wrong_keycap` và `damaged_keycap`. Các vùng Gemini xác định được vẽ lên ảnh gốc. Ảnh mẫu và kết quả được lưu cùng lượt kiểm tra, chịu cùng quy tắc truy cập cửa hàng và đợt công việc.
+
 ---
 
 ## 1. Quyết định Cốt lõi (Core Decisions)

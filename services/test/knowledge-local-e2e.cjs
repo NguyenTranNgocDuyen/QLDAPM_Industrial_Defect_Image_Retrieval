@@ -93,7 +93,7 @@ async function main() {
     "POSTGRES_DB=store",
     "-e",
     "POSTGRES_PASSWORD=" + password,
-    process.env.KNOWLEDGE_TEST_POSTGRES_IMAGE || "postgres:17",
+    process.env.KNOWLEDGE_TEST_POSTGRES_IMAGE || "pgvector/pgvector:pg17",
   );
   spawned = true;
   const dbPort = docker("port", name, "5432/tcp").match(
@@ -207,8 +207,6 @@ async function main() {
         KNOWLEDGE_PROVIDER: "gemini",
         KNOWLEDGE_GEMINI_API_KEY:
           live && service === "store" ? liveKey() : "mock",
-        KNOWLEDGE_ENABLE_PGVECTOR:
-          process.env.KNOWLEDGE_TEST_PGVECTOR === "1" ? "1" : "0",
         KNOWLEDGE_CATALOG_JSON: "",
       },
       stdio: "inherit",

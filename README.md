@@ -1,4 +1,21 @@
-# Industrial Defect Image Retrieval
+# Defect • Quản lý cửa hàng và kiểm tra thiết bị
+
+Ứng dụng hiện tại dùng Flutter giao diện sáng, bốn dịch vụ NestJS, ba cơ sở dữ liệu PostgreSQL và hai worker Python. [Hướng dẫn chạy, phân quyền, kiểm thử và chuyển đổi dữ liệu](docs/DEFECT_STORE.md).
+
+Luồng chính hỗ trợ nhân viên tiếp nhận điện thoại và bàn phím tại quầy. Nhân viên chụp ảnh, xem đánh giá sơ bộ của AI và xác nhận ngoại quan ngay trên phiếu. Chủ cửa hàng theo dõi phiếu, quản lý thành viên và gửi thông báo. [Kế hoạch và tiêu chí nghiệm thu phiếu tiếp nhận](docs/KE_HOACH_PHIEU_TIEP_NHAN.md).
+
+Khi đã thiết lập môi trường, chạy `services/start-local.ps1` và mở [Defect](http://127.0.0.1:8080/). Các mục Spring Boot dưới đây mô tả phiên bản nghiên cứu cũ. Không chạy đồng thời hai API trên cổng 8080.
+
+Trên Windows, nếu Python đã có SciPy, PyTorch và RF-DETR nhưng NumPy hệ thống lỗi khi nạp, chạy một lần từ thư mục `services`:
+
+```powershell
+python -m venv --system-site-packages .local/worker-venv
+.\.local\worker-venv\Scripts\python.exe -m pip install --only-binary=:all: "numpy>=2,<3"
+```
+
+`start-local.ps1` tự chọn môi trường này cho cả hai worker. Tham số `-Python` cho phép chọn trình thông dịch khác.
+
+## Industrial Defect Image Retrieval
 
 Hệ thống phát hiện lỗi ngoại quan trên thiết bị điện tử bằng xử lý ảnh và AI (hỗ trợ kiểm tra ngoại quan điện thoại và bàn phím).
 

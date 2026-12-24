@@ -160,3 +160,36 @@ create table if not exists notification_push_jobs (
 );
 create index if not exists notification_push_pending
  on notification_push_jobs(next_attempt_at,event_id) where finished_at is null;
+
+alter table intake_receipts
+ add column if not exists work_status text not null default 'in_progress' check(work_status in ('in_progress','unassigned','completed')),
+ add column if not exists assignee uuid,
+ add column if not exists assignee_name text,
+ add column if not exists work_version integer not null default 0;
+update intake_receipts set assignee=account,assignee_name=author
+ where work_status='in_progress' and assignee is null;
+create index if not exists receipt_unassigned on intake_receipts(store,created desc,id desc) where work_status='unassigned';
+create index if not exists receipt_work_by_staff on intake_receipts(store,assignee,created desc) where work_status='in_progress';
+create table if not exists receipt_work_events (
+ receipt uuid not null references intake_receipts(id), version integer not null,
+ action text not null constraint receipt_work_events_kind_check check(action in ('return','assign','claim','complete')),
+ actor uuid not null, actor_name text not null, assigned_to uuid, assigned_name text, reason text,
+ created timestamptz not null default now(), primary key(receipt,version)
+);
+
+alter table store_notifications
+ add column if not exists receipt uuid references intake_receipts(id) on delete set null,
+ add column if not exists recipient_role text not null default 'staff' check(recipient_role in ('owner','staff'));
+
+do $$
+begin
+ if not exists (
+   select 1 from pg_constraint
+   where conrelid='receipt_work_events'::regclass and conname='receipt_work_events_kind_check'
+ ) then
+   alter table receipt_work_events drop constraint if exists receipt_work_events_action_check;
+   alter table receipt_work_events add constraint receipt_work_events_kind_check
+     check(action in ('return','assign','claim','complete'));
+ end if;
+end;
+$$;

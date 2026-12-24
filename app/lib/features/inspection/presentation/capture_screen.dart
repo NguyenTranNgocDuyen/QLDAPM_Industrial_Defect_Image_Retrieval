@@ -15,14 +15,18 @@ import 'history_screen.dart';
 import 'photo_review_screen.dart';
 
 class CaptureScreen extends StatefulWidget {
+  final String? roundId;
+  final bool intake;
   final String deviceImei;
   final String deviceName;
   final ImagePicker? imagePicker;
 
   const CaptureScreen({
     super.key,
-    this.deviceImei = "356892110294812",
-    this.deviceName = "Apple iPhone 13 Pro 128GB",
+    this.deviceImei = "",
+    this.deviceName = "Điện thoại",
+    this.roundId,
+    this.intake = false,
     this.imagePicker,
   });
 
@@ -147,7 +151,9 @@ class _CaptureScreenState extends State<CaptureScreen>
       await _releaseCamera();
       return;
     }
-    if (_cameraReady) return;
+    // A permission dialog also generates lifecycle events. Retry a failed
+    // initialization only when the user asks, after the dialog has closed.
+    if (_cameraReady || _cameraError != null) return;
 
     await _releaseCamera();
     if (!mounted || !_cameraWanted) return;
@@ -190,9 +196,11 @@ class _CaptureScreenState extends State<CaptureScreen>
       _camera = camera;
       camera.addListener(_onCameraChanged);
     } catch (error) {
-      await camera?.dispose();
-      if (mounted && _cameraWanted) {
-        _cameraError = _cameraErrorMessage(error);
+      if (mounted) _cameraError = _cameraErrorMessage(error);
+      try {
+        await camera?.dispose();
+      } catch (disposeError) {
+        debugPrint('Camera cleanup after initialization error: $disposeError');
       }
     } finally {
       if (mounted) setState(() => _cameraLoading = false);
@@ -206,7 +214,7 @@ class _CaptureScreenState extends State<CaptureScreen>
         case 'CameraAccessDeniedWithoutPrompt':
         case 'CameraAccessRestricted':
           return 'Chưa có quyền camera. Hãy cho phép Camera trong Cài đặt '
-              '> Ứng dụng > Cosmetic Inspector > Quyền, rồi bấm Thử lại.';
+              '> Ứng dụng > Defect > Quyền, rồi bấm Thử lại.';
         case 'NoCamera':
           return 'Không tìm thấy camera trên thiết bị.';
       }
@@ -394,9 +402,9 @@ class _CaptureScreenState extends State<CaptureScreen>
     try {
       await _syncCamera();
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(builder: (_) => const HistoryScreen()),
-      );
+      await Navigator.of(
+        context,
+      ).push<void>(MaterialPageRoute(builder: (_) => const HistoryScreen()));
     } finally {
       if (mounted) {
         setState(() => _historyOpen = false);
@@ -422,20 +430,29 @@ class _CaptureScreenState extends State<CaptureScreen>
       _analysisOpen = true;
     });
     _cameraWanted = false;
+    bool returningToTask = false;
     try {
       await _syncCamera();
       if (!mounted) return;
-      await Navigator.of(context).push<void>(
+      final saved = await Navigator.of(context).push<Object>(
         MaterialPageRoute(
           builder: (_) => AnalysisScreen(
+            roundId: widget.roundId,
+            intake: widget.intake,
             deviceName: widget.deviceName,
             deviceImei: widget.deviceImei,
             capturedImages: images,
           ),
         ),
       );
+      if (mounted &&
+          (saved is List || (saved == true && widget.roundId != null))) {
+        returningToTask = true;
+        Navigator.of(context).pop(widget.intake ? saved : null);
+        return;
+      }
     } finally {
-      if (mounted) {
+      if (mounted && !returningToTask) {
         setState(() {
           _isSubmitting = false;
           _analysisOpen = false;
@@ -472,16 +489,19 @@ class _CaptureScreenState extends State<CaptureScreen>
                 const Icon(
                   Icons.no_photography_outlined,
                   size: 48,
-                  color: AppColors.textSecondaryDark,
+                  color: AppColors.secondary,
                 ),
                 const SizedBox(height: 12),
                 Text(_cameraError!, textAlign: TextAlign.center),
                 const SizedBox(height: 14),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                Wrap(
+                  alignment: WrapAlignment.center,
                   children: [
                     FilledButton.icon(
-                      onPressed: () => unawaited(_syncCamera()),
+                      onPressed: () {
+                        setState(() => _cameraError = null);
+                        unawaited(_syncCamera());
+                      },
                       icon: const Icon(Icons.refresh),
                       label: const Text('Thử lại'),
                     ),
@@ -512,341 +532,396 @@ class _CaptureScreenState extends State<CaptureScreen>
     final isReady = _cameraReady && !_isBusy;
 
     return Scaffold(
-      backgroundColor: AppColors.darkCanvas,
+      backgroundColor: AppColors.canvas,
       body: SafeArea(
-        child: Stack(
-          children: [
-            // 1. Camera Viewport
-            Positioned.fill(
-              top: _cameraError != null ? 140 : 0,
-              bottom: _cameraError != null ? 330 : 0,
-              child: _buildCameraViewport(),
-            ),
-
-            // 2. Khung ngắm căn chỉnh quang học
-            if (_gridVisible && _cameraReady)
-              Positioned.fill(
-                child: CaptureGuideOverlay(
-                  profile: _currentProfile,
-                  isReady: isReady,
-                ),
-              ),
-
-            // 3. Header điều khiển trên cùng
-            Positioned(
-              top: 12,
-              left: 16,
-              right: 16,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        child: LayoutBuilder(
+          builder: (context, box) => SingleChildScrollView(
+            child: SizedBox(
+              height: box.maxHeight.clamp(630.0, double.infinity),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: Stack(
                     children: [
-                      IconButton(
-                        key: const ValueKey('open-history-button'),
-                        style: IconButton.styleFrom(
-                          backgroundColor: AppColors.darkSurface.withValues(
-                            alpha: 0.8,
-                          ),
-                          minimumSize: const Size(44, 44),
-                        ),
-                        icon: const Icon(
-                          Icons.history,
-                          size: 20,
-                          color: Colors.white,
-                        ),
-                        tooltip: 'Xem lịch sử quét',
-                        onPressed: _isBusy ? null : _openHistory,
+                      // 1. Camera Viewport
+                      Positioned.fill(
+                        top: 106,
+                        bottom: 298,
+                        child: _buildCameraViewport(),
                       ),
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
+
+                      // 2. Khung ngắm căn chỉnh quang học
+                      if (_gridVisible && _cameraReady)
+                        Positioned.fill(
+                          top: 106,
+                          bottom: 298,
+                          child: CaptureGuideOverlay(
+                            profile: _currentProfile,
+                            isReady: isReady,
+                          ),
+                        ),
+
+                      // 3. Header điều khiển trên cùng
+                      Positioned(
+                        top: 12,
+                        left: 16,
+                        right: 16,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: .94),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                widget.deviceName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppTypography.titleMedium,
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  if (Navigator.canPop(context))
+                                    const BackButton(),
+                                  IconButton(
+                                    key: const ValueKey('open-history-button'),
+                                    style: IconButton.styleFrom(
+                                      backgroundColor: AppColors.surface
+                                          .withValues(alpha: 0.8),
+                                      minimumSize: const Size(44, 44),
+                                    ),
+                                    icon: const Icon(
+                                      Icons.history,
+                                      size: 20,
+                                      color: AppColors.ink,
+                                    ),
+                                    tooltip: 'Xem lịch sử quét',
+                                    onPressed: _isBusy ? null : _openHistory,
+                                  ),
+                                  Expanded(
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            widget.deviceName,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppTypography.titleMedium,
+                                          ),
+                                          Text(
+                                            widget.deviceImei.isEmpty
+                                                ? 'SN/IMEI: chưa nhập'
+                                                : 'SN/IMEI: ${widget.deviceImei}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppTypography.monoSmall
+                                                .copyWith(
+                                                  color: AppColors.accent,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  Row(
+                                    children: [
+                                      IconButton(
+                                        style: IconButton.styleFrom(
+                                          backgroundColor: AppColors.surface
+                                              .withValues(alpha: 0.8),
+                                        ),
+                                        icon: Icon(
+                                          _flashTorch
+                                              ? Icons.flash_on
+                                              : Icons.flash_off,
+                                          size: 18,
+                                          color: _flashTorch
+                                              ? AppColors.accent
+                                              : AppColors.ink,
+                                        ),
+                                        tooltip: 'Bật/tắt đèn flash',
+                                        onPressed: isReady
+                                            ? _toggleFlash
+                                            : null,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      IconButton(
+                                        style: IconButton.styleFrom(
+                                          backgroundColor: AppColors.surface
+                                              .withValues(alpha: 0.8),
+                                        ),
+                                        icon: Icon(
+                                          _gridVisible
+                                              ? Icons.grid_on
+                                              : Icons.grid_off,
+                                          size: 18,
+                                          color: _gridVisible
+                                              ? AppColors.accent
+                                              : AppColors.ink,
+                                        ),
+                                        onPressed: () => setState(
+                                          () => _gridVisible = !_gridVisible,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
+                              const SizedBox(height: 12),
                               Text(
-                                'SN/IMEI: ${widget.deviceImei}',
-                                style: AppTypography.monoSmall.copyWith(
-                                  color: AppColors.amberAccent,
+                                'Chụp hoặc chọn ảnh 2 mặt, xem lại rồi bấm gửi',
+                                style: AppTypography.bodyMedium,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                      // 4. Chỉ dẫn góc chụp hiện tại
+                      Positioned(
+                        top: 98,
+                        left: 16,
+                        right: 16,
+                        child: Align(
+                          alignment: Alignment.center,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface.withValues(alpha: 0.9),
+                              border: Border.all(color: AppColors.line),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.compass_calibration_outlined,
+                                  size: 14,
+                                  color: AppColors.accent,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'HƯỚNG: ${activeStep.label.toUpperCase()}',
+                                  style: AppTypography.labelCaps.copyWith(
+                                    color: AppColors.ink,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      // 5. Khu vực thao tác vùng ngón cái (Thumb Zone)
+                      Positioned(
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        child: Container(
+                          padding: const EdgeInsets.only(top: 8, bottom: 8),
+                          decoration: BoxDecoration(
+                            color: AppColors.canvas.withValues(alpha: 0.95),
+                            border: const Border(
+                              top: BorderSide(
+                                color: AppColors.subtle,
+                                width: 1,
+                              ),
+                            ),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              StepThumbnailTray(
+                                steps: _steps,
+                                activeIndex: _currentStepIndex,
+                                capturedThumbnails: _capturedThumbnails,
+                                thumbnailBytes: _thumbnailBytes,
+                                onStepSelected: _onStepSelected,
+                              ),
+                              const SizedBox(height: 4),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                ),
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    DropdownButtonHideUnderline(
+                                      child: DropdownButton<DeviceProfile>(
+                                        value: _currentProfile,
+                                        dropdownColor: AppColors.tint,
+                                        icon: const Icon(
+                                          Icons.arrow_drop_down,
+                                          color: AppColors.secondary,
+                                        ),
+                                        items: const [
+                                          DropdownMenuItem(
+                                            value: DeviceProfile.smartphone,
+                                            child: Text(
+                                              'Smartphone',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: DeviceProfile.keyboard,
+                                            child: Text(
+                                              'Bàn phím',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                          ),
+                                          DropdownMenuItem(
+                                            value: DeviceProfile.laptop,
+                                            child: Text(
+                                              'Laptop',
+                                              style: TextStyle(fontSize: 12),
+                                            ),
+                                          ),
+                                        ],
+                                        onChanged: (val) {
+                                          if (val != null) {
+                                            setState(
+                                              () => _currentProfile = val,
+                                            );
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                    GestureDetector(
+                                      key: const ValueKey('capture-shutter'),
+                                      onTap: isReady ? _onTriggerShutter : null,
+                                      child: Container(
+                                        width: 62,
+                                        height: 62,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: isReady
+                                                ? AppColors.accent
+                                                : AppColors.line,
+                                            width: 3,
+                                          ),
+                                        ),
+                                        child: Center(
+                                          child: AnimatedContainer(
+                                            duration: const Duration(
+                                              milliseconds: 150,
+                                            ),
+                                            width: isReady ? 60 : 54,
+                                            height: isReady ? 60 : 54,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: isReady
+                                                  ? AppColors.accent
+                                                  : AppColors.line,
+                                            ),
+                                            child: _isCapturing
+                                                ? const Padding(
+                                                    padding: EdgeInsets.all(16),
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2,
+                                                        ),
+                                                  )
+                                                : isReady
+                                                ? null
+                                                : const Icon(
+                                                    Icons.lock_outline,
+                                                    size: 22,
+                                                    color: AppColors.muted,
+                                                  ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    IconButton(
+                                      iconSize: 26,
+                                      color: AppColors.secondary,
+                                      tooltip: 'Chụp/chọn lại góc này',
+                                      icon: const Icon(Icons.replay),
+                                      onPressed: _isBusy
+                                          ? null
+                                          : () {
+                                              setState(() {
+                                                _capturedThumbnails.remove(
+                                                  _currentStepIndex,
+                                                );
+                                                _thumbnailBytes.remove(
+                                                  _currentStepIndex,
+                                                );
+                                                _isGalleryPhoto.remove(
+                                                  _currentStepIndex,
+                                                );
+                                              });
+                                              HapticFeedback.selectionClick();
+                                            },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                ),
+                                child: Column(
+                                  children: [
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: OutlinedButton.icon(
+                                        key: const ValueKey(
+                                          'pick-from-gallery-button',
+                                        ),
+                                        onPressed: _isBusy
+                                            ? null
+                                            : () => _pickFromGallery(
+                                                targetIndex: _currentStepIndex,
+                                              ),
+                                        icon: const Icon(
+                                          Icons.photo_library_outlined,
+                                          size: 18,
+                                        ),
+                                        label: Text(
+                                          'Chọn ảnh thư viện (${activeStep.label})',
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: FilledButton.icon(
+                                        key: const ValueKey('submit-photos'),
+                                        onPressed: _hasBothPhotos && !_isBusy
+                                            ? _submitPhotos
+                                            : null,
+                                        icon: const Icon(Icons.send_outlined),
+                                        label: Text(
+                                          'Gửi để phân tích (${_capturedThumbnails.length}/2)',
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
                           ),
                         ),
                       ),
-                      Row(
-                        children: [
-                          IconButton(
-                            style: IconButton.styleFrom(
-                              backgroundColor: AppColors.darkSurface.withValues(
-                                alpha: 0.8,
-                              ),
-                            ),
-                            icon: Icon(
-                              _flashTorch ? Icons.flash_on : Icons.flash_off,
-                              size: 18,
-                              color: _flashTorch
-                                  ? AppColors.amberAccent
-                                  : Colors.white,
-                            ),
-                            tooltip: 'Bật/tắt đèn flash',
-                            onPressed: isReady ? _toggleFlash : null,
-                          ),
-                          const SizedBox(width: 6),
-                          IconButton(
-                            style: IconButton.styleFrom(
-                              backgroundColor: AppColors.darkSurface.withValues(
-                                alpha: 0.8,
-                              ),
-                            ),
-                            icon: Icon(
-                              _gridVisible ? Icons.grid_on : Icons.grid_off,
-                              size: 18,
-                              color: _gridVisible
-                                  ? AppColors.amberAccent
-                                  : Colors.white,
-                            ),
-                            onPressed: () =>
-                                setState(() => _gridVisible = !_gridVisible),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Chụp hoặc chọn ảnh 2 mặt, xem lại rồi bấm gửi',
-                    style: AppTypography.bodyMedium,
-                  ),
-                ],
-              ),
-            ),
-
-            // 4. Chỉ dẫn góc chụp hiện tại
-            Positioned(
-              top: 110,
-              left: 16,
-              right: 16,
-              child: Align(
-                alignment: Alignment.center,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.darkSurface.withValues(alpha: 0.9),
-                    border: Border.all(color: AppColors.darkBorder),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.compass_calibration_outlined,
-                        size: 14,
-                        color: AppColors.amberAccent,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'HƯỚNG: ${activeStep.label.toUpperCase()}',
-                        style: AppTypography.labelCaps.copyWith(
-                          color: Colors.white,
-                        ),
-                      ),
                     ],
                   ),
                 ),
               ),
             ),
-
-            // 5. Khu vực thao tác vùng ngón cái (Thumb Zone)
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: Container(
-                padding: const EdgeInsets.only(top: 14, bottom: 20),
-                decoration: BoxDecoration(
-                  color: AppColors.darkCanvas.withValues(alpha: 0.95),
-                  border: const Border(
-                    top: BorderSide(
-                      color: AppColors.darkBorderSubtle,
-                      width: 1,
-                    ),
-                  ),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    StepThumbnailTray(
-                      steps: _steps,
-                      activeIndex: _currentStepIndex,
-                      capturedThumbnails: _capturedThumbnails,
-                      thumbnailBytes: _thumbnailBytes,
-                      onStepSelected: _onStepSelected,
-                    ),
-                    const SizedBox(height: 14),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          DropdownButtonHideUnderline(
-                            child: DropdownButton<DeviceProfile>(
-                              value: _currentProfile,
-                              dropdownColor: AppColors.darkSurfaceElevated,
-                              icon: const Icon(
-                                Icons.arrow_drop_down,
-                                color: AppColors.textSecondaryDark,
-                              ),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: DeviceProfile.smartphone,
-                                  child: Text(
-                                    'Smartphone',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                                DropdownMenuItem(
-                                  value: DeviceProfile.keyboard,
-                                  child: Text(
-                                    'Bàn phím',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                                DropdownMenuItem(
-                                  value: DeviceProfile.laptop,
-                                  child: Text(
-                                    'Laptop',
-                                    style: TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                              ],
-                              onChanged: (val) {
-                                if (val != null) {
-                                  setState(() => _currentProfile = val);
-                                }
-                              },
-                            ),
-                          ),
-                          GestureDetector(
-                            key: const ValueKey('capture-shutter'),
-                            onTap: isReady ? _onTriggerShutter : null,
-                            child: Container(
-                              width: 76,
-                              height: 76,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: isReady
-                                      ? AppColors.amberAccent
-                                      : AppColors.darkBorder,
-                                  width: 3,
-                                ),
-                              ),
-                              child: Center(
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 150),
-                                  width: isReady ? 60 : 54,
-                                  height: isReady ? 60 : 54,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: isReady
-                                        ? AppColors.amberAccent
-                                        : AppColors.darkBorder,
-                                  ),
-                                  child: _isCapturing
-                                      ? const Padding(
-                                          padding: EdgeInsets.all(16),
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : isReady
-                                      ? null
-                                      : const Icon(
-                                          Icons.lock_outline,
-                                          size: 22,
-                                          color: AppColors.textMutedDark,
-                                        ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          IconButton(
-                            iconSize: 26,
-                            color: AppColors.textSecondaryDark,
-                            tooltip: 'Chụp/chọn lại góc này',
-                            icon: const Icon(Icons.replay),
-                            onPressed: _isBusy
-                                ? null
-                                : () {
-                                    setState(() {
-                                      _capturedThumbnails.remove(
-                                        _currentStepIndex,
-                                      );
-                                      _thumbnailBytes.remove(_currentStepIndex);
-                                      _isGalleryPhoto.remove(_currentStepIndex);
-                                    });
-                                    HapticFeedback.selectionClick();
-                                  },
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Column(
-                        children: [
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton.icon(
-                              key: const ValueKey('pick-from-gallery-button'),
-                              onPressed: _isBusy
-                                  ? null
-                                  : () => _pickFromGallery(
-                                        targetIndex: _currentStepIndex,
-                                      ),
-                              icon: const Icon(
-                                Icons.photo_library_outlined,
-                                size: 18,
-                              ),
-                              label: Text(
-                                'Chọn ảnh thư viện (${activeStep.label})',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              key: const ValueKey('submit-photos'),
-                              onPressed: _hasBothPhotos && !_isBusy
-                                  ? _submitPhotos
-                                  : null,
-                              icon: const Icon(Icons.send_outlined),
-                              label: Text(
-                                'Gửi để phân tích (${_capturedThumbnails.length}/2)',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

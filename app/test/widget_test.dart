@@ -7,7 +7,7 @@ import 'package:cosmetic_inspector/features/inspection/models/capture_condition.
 import 'package:cosmetic_inspector/features/inspection/presentation/analysis_screen.dart';
 import 'package:cosmetic_inspector/features/inspection/presentation/photo_review_screen.dart';
 import 'package:cosmetic_inspector/features/inspection/presentation/widgets/thumbnail_step_tray.dart';
-import 'package:cosmetic_inspector/main.dart';
+import 'package:cosmetic_inspector/features/inspection/presentation/capture_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -128,7 +128,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     });
-    await tester.pumpWidget(const CosmeticInspectorApp());
+    await tester.pumpWidget(const MaterialApp(home: CaptureScreen()));
     await tester.pumpAndSettle();
   }
 
@@ -404,7 +404,7 @@ void main() {
     tester,
   ) async {
     camera.initializeGate = Completer<void>();
-    await tester.pumpWidget(const CosmeticInspectorApp());
+    await tester.pumpWidget(const MaterialApp(home: CaptureScreen()));
     await tester.pump();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);

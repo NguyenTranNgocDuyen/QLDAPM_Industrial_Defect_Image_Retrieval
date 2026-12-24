@@ -1,3 +1,4 @@
+import 'download_stub.dart' if (dart.library.js_interop) 'download_web.dart';
 import 'package:flutter/foundation.dart';
 import 'package:gal/gal.dart';
 
@@ -16,6 +17,10 @@ class GalGallerySaverService implements GallerySaverService {
     required Uint8List bytes,
     required String fileName,
   }) async {
+    if (kIsWeb) {
+      download(bytes, fileName);
+      return;
+    }
     try {
       await Gal.putImageBytes(bytes, name: fileName);
     } on GalException catch (e) {

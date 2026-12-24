@@ -73,7 +73,10 @@ export const taskAudience = (store: string, account: string, role: string) =>
  else true end`;
 const visible = taskAudience('$1', '$2', '$3');
 const source = 'task_notifications n join inspection_tasks t on t.id=n.task';
-const storeVisible = 's.delivered and s.store=$1 and s.recipient=$2';
+// Assignment notices become visible with the receipt update. Kafka still queues Android push.
+const storeInboxReady = "(s.delivered or (s.receipt is not null and s.recipient_role='staff'))";
+const storeVisible = `${storeInboxReady} and s.store=$1 and s.recipient=$2
+  and (s.receipt is null or s.recipient_role=$3)`;
 
 function noticeId(raw: unknown) {
   if (
@@ -154,8 +157,8 @@ export class Notifications {
        from store_notification_requests r
        cross join lateral (
          select min(id) id,min(created) created,count(*)::int recipient_count,
-                count(*) filter (where delivered)::int delivered_count
-         from store_notifications where request_id=r.id
+                count(*) filter (where ${storeInboxReady})::int delivered_count
+         from store_notifications s where request_id=r.id
        ) delivery
        where r.store=$1 and r.sender=$2 and delivery.id is not null
          and ($3::bigint is null or delivery.id<$3)
@@ -203,11 +206,11 @@ export class Notifications {
       await db.query(
         `select * from (
           select n.id,n.task,n.kind,n.created,t.device,t.scheduled,t.due,r.read_at,
-            null::text title,null::text message,null::text sender_name
+            null::text title,null::text message,null::text sender_name,null::uuid receipt
           from ${source} left join notification_reads r on r.notice=n.id and r.account=$2
           where ${visible} and ($4::bigint is null or n.id<$4)
           union all
-          select s.id,null,'store_message',s.created,null,null,null,s.read_at,s.title,s.message,s.sender_name
+          select s.id,null,'store_message',s.created,null,null,null,s.read_at,s.title,s.message,s.sender_name,s.receipt
           from store_notifications s where ${storeVisible} and ($4::bigint is null or s.id<$4)
         ) inbox order by id desc limit 41`,
         [...params, before === undefined ? null : noticeId(before)],
@@ -224,12 +227,13 @@ export class Notifications {
       `with allowed as (select n.id from ${source} where ${visible} and n.id=$4),
       marked as (insert into notification_reads(notice,account) select id,$2::uuid from allowed on conflict do nothing),
       store_read as (update store_notifications s set read_at=coalesce(s.read_at,now())
-        where ${storeVisible} and s.id=$4 returning s.id)
-      select id from allowed union all select id from store_read`,
+        where ${storeVisible} and s.id=$4 returning s.id,s.receipt)
+      select id,null::uuid receipt from allowed union all select id,receipt from store_read`,
       [store.id, user.id, store.role, noticeId(id)],
     );
     if (!found.rowCount)
       throw new NotFoundException('Thông báo không còn khả dụng.');
-    return { ok: true };
+    const receipt = found.rows[0].receipt;
+    return receipt ? { ok: true, receipt } : { ok: true };
   }
 }

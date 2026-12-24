@@ -6,7 +6,6 @@ import {
   Get,
   HttpException,
   Logger,
-  Patch,
   Post,
   Req,
   ServiceUnavailableException,
@@ -22,11 +21,18 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import { promisify } from 'node:util';
+import { decisionMail, otpMail } from './mail-templates';
 import { Agent } from 'undici';
 import { lookup } from 'node:dns';
 import { OAuth2Client } from 'google-auth-library';
 import { Request } from 'express';
 import { db, emailOf, env, field, transaction, Account, sessionDigest, uuid } from './common';
+import {
+  OtpChallenge,
+  OtpPurpose,
+  OtpStore,
+  otpLifetimeSeconds,
+} from './otp-store';
 
 const googleClient = new OAuth2Client({
   transporterOptions: { timeout: 8000, retry: false },
@@ -65,6 +71,7 @@ function profile(row: any): Account {
     id,
     email,
     name,
+    otpVerified: Boolean(row.store_otp_verified),
     admin: email === env.ADMIN_EMAIL?.trim().toLowerCase(),
   };
 }
@@ -106,8 +113,7 @@ class MailProviderError extends Error {
 }
 async function send(
   email: string,
-  purpose: string,
-  code: string,
+  content: ReturnType<typeof otpMail>,
   eventId: string,
 ) {
   const deadline = AbortSignal.timeout(22000);
@@ -146,18 +152,11 @@ async function send(
       if (active.length !== 1) throw new MailProviderError('resolve-sender', 0);
       sender = active[0].email;
     }
-    const action = purpose === 'register' ? 'đăng ký' : 'đặt lại mật khẩu';
     await api('smtp/email', {
       headers: { idempotencyKey: eventId },
       sender: { email: sender, name: 'Defect' },
       to: [{ email }],
-      subject: 'Mã ' + action + ' Defect',
-      textContent:
-        'Mã ' +
-        action +
-        ' của bạn là ' +
-        code +
-        '. Mã có hiệu lực trong 5 phút. Không chia sẻ mã này. Nếu bạn không yêu cầu, hãy bỏ qua thư.',
+      ...content,
     });
   } catch (error) {
     const cause =
@@ -166,14 +165,16 @@ async function send(
         : error instanceof Error && error.name === 'TimeoutError'
           ? 'request timed out'
           : 'connection or invalid provider response';
-    mailLogger.warn('OTP delivery unavailable (' + cause + ')');
+    mailLogger.warn('Email delivery unavailable (' + cause + ')');
     throw new ServiceUnavailableException(
-      'Không gửi được mã xác minh. Vui lòng thử lại sau.',
+      'Không gửi được email. Vui lòng thử lại sau.',
     );
   }
 }
 @Controller()
 export class Identity {
+  constructor(private readonly otp: OtpStore) {}
+
   @Get('auth/me') async me(@Req() req: Request) {
     const row = (
       await db.query(
@@ -183,6 +184,22 @@ export class Identity {
     ).rows[0];
     if (!row) throw denied();
     return profile(row);
+  }
+  @Post('internal/store-decision-mail') async decision(@Body() body: any) {
+    const approved = body?.status === 'approved';
+    if (!approved && body?.status !== 'rejected') throw new BadRequestException();
+    const id = uuid(body.id);
+    const content = decisionMail(id, field(body.name, 80), approved, approved ? '' : field(body.reason, 500));
+    await send(emailOf(body.email), content, id);
+    return {ok: true};
+  }
+  @Post('auth/store-otp') async storeOtp(@Req() req: Request) {
+    const user = await this.me(req);
+    return this.issue(req, {email: user.email}, 'store');
+  }
+  @Post('auth/verify-store-otp') async verifyStore(@Req() req: Request, @Body() b: any) {
+    const user = await this.me(req);
+    return this.redeem({...b, email: user.email}, 'store');
   }
   @Post('internal/profiles') async profiles(@Body() body: any) {
     if (!Array.isArray(body.ids)) throw new BadRequestException();
@@ -306,53 +323,48 @@ export class Identity {
   @Post('auth/resend-otp') resend(@Req() req: Request, @Body() b: any) {
     return this.issue(req, b, b.purpose === 'reset' ? 'reset' : 'register');
   }
-  private async issue(req: Request, b: any, purpose: string) {
+  private async issue(req: Request, b: any, purpose: OtpPurpose) {
     const email = emailOf(b.email),
       ip = String(req.headers['x-client-ip']);
     const id = randomUUID(),
       code = randomInt(1000000).toString().padStart(6, '0');
-    const pending =
+    const credentials =
       purpose === 'register'
-        ? { id, name: field(b.name, 80), password: await encode(b.password) }
-        : { id };
+        ? { name: field(b.name, 80), password: await encode(b.password) }
+        : null;
     const digest = mac(email, purpose, id, code);
-    const deliver = await transaction(async (c) => {
-      for (const key of ['ip:' + ip, 'email:' + email])
-        await c.query('select pg_advisory_xact_lock(hashtextextended($1,0))', [
-          key,
-        ]);
-      await c.query("delete from sends where sent<now()-interval '1 hour'");
-      await c.query('delete from challenges where expires<=now()');
-      const counts = (
-        await c.query(
-          "select count(*) filter(where email=$1) as mail,count(*) filter(where ip=$2) as ip,count(*) filter(where email=$1 and sent>now()-interval '60 seconds') as recent from sends",
-          [email, ip],
-        )
-      ).rows[0];
-      if (counts.mail >= 5 || counts.ip >= 20 || counts.recent > 0)
-        throw new HttpException(
-          'Đã đạt giới hạn gửi mã. Vui lòng đợi rồi thử lại.',
-          429,
-        );
-      await c.query('insert into sends values($1,$2,now())', [email, ip]);
-      const exists = (
-        await c.query('select 1 from accounts where email=$1', [email])
-      ).rowCount;
-      if (Boolean(exists) !== (purpose === 'reset')) return false;
-      await c.query(
-        "insert into challenges values($1,$2,$3,$4,0,now()+interval '5 minutes') on conflict(email,purpose) do update set digest=excluded.digest,pending=excluded.pending,attempts=0,expires=excluded.expires",
-        [email, purpose, digest, pending],
+    const account = (
+      await db.query('select id,password_revision from accounts where email=$1', [email])
+    ).rows[0];
+    let challenge: OtpChallenge | null = null;
+    if (purpose === 'register' && credentials && !account)
+      challenge = { id, digest, purpose, ...credentials };
+    if (purpose === 'store' && account)
+      challenge = {id, digest, purpose, accountId: account.id};
+    if (purpose === 'reset' && account)
+      challenge = {
+        id,
+        digest,
+        purpose,
+        accountId: account.id,
+        passwordRevision: account.password_revision,
+      };
+
+    if (!(await this.otp.issue(email, ip, purpose, id, challenge)))
+      throw new HttpException(
+        'Đã đạt giới hạn gửi mã. Vui lòng đợi rồi thử lại.',
+        429,
       );
-      return true;
-    });
-    if (deliver)
+    if (challenge)
       try {
-        await send(email, purpose, code, id);
+        await send(email, otpMail(purpose, code), id);
       } catch (e) {
-        await db.query('delete from challenges where digest=$1', [digest]);
+        await this.otp.finish(email, purpose, id, true).catch(() => {
+          mailLogger.warn('Could not discard OTP after failed delivery');
+        });
         throw e;
       }
-    return { id, expiresIn: 300 };
+    return { id, expiresIn: otpLifetimeSeconds };
   }
   @Post('auth/verify-otp') verify(@Body() b: any) {
     return this.redeem(b, 'register');
@@ -360,44 +372,46 @@ export class Identity {
   @Post('auth/verify-reset-otp') verifyReset(@Body() b: any) {
     return this.redeem(b, 'reset');
   }
-  private async redeem(b: any, purpose: 'register' | 'reset') {
+  private async redeem(b: any, purpose: OtpPurpose) {
     const email = emailOf(b?.email),
       code = field(b?.code, 6, 6),
       id = field(b?.id, 36, 36);
     const result = await transaction(async (c) => {
-      // Keep the account and challenge lock order consistent with password changes.
-      const user = purpose === 'reset' ? (
-        await c.query('select id from accounts where email=$1 for update', [email])
+      // The account lock serializes grant creation with password changes.
+      const user = purpose !== 'register' ? (
+        await c.query(
+          'select id,password_revision from accounts where email=$1 for update',
+          [email],
+        )
       ).rows[0] : null;
-      if (purpose === 'reset' && !user) return null;
-      const row = (
-        await c.query(
-          'select * from challenges where email=$1 and purpose=$2 and expires>now() and attempts<5 for update',
-          [email, purpose],
-        )
-      ).rows[0];
-      if (!row || id !== row.pending.id) return null;
+      const challenge = await this.otp.get(email, purpose);
+      if (!challenge || challenge.id !== id || challenge.purpose !== purpose) return null;
       if (
-        !timingSafeEqual(
-          Buffer.from(row.digest),
-          Buffer.from(mac(email, purpose, id, code)),
-        )
-      ) {
+        challenge.purpose === 'reset' &&
+        (!user ||
+          challenge.accountId !== user.id ||
+          challenge.passwordRevision !== user.password_revision)
+      ) return null;
+
+      if (challenge.purpose === 'store' && challenge.accountId !== user?.id) return null;
+      const matched = timingSafeEqual(
+        Buffer.from(challenge.digest),
+        Buffer.from(mac(email, purpose, id, code)),
+      );
+      if (!(await this.otp.finish(email, purpose, id, matched))) return null;
+      if (challenge.purpose === 'register') {
         await c.query(
-          'update challenges set attempts=attempts+1 where email=$1 and purpose=$2',
-          [email, purpose],
-        );
-        return null;
-      }
-      await c.query('delete from challenges where email=$1 and purpose=$2', [email, purpose]);
-      if (purpose === 'register') {
-        await c.query(
-          'insert into accounts(email,name,password) values($1,$2,$3)',
-          [email, row.pending.name, row.pending.password],
+          'insert into accounts(email,name,password,store_otp_verified) values($1,$2,$3,true)',
+          [email, challenge.name, challenge.password],
         );
         return { ok: true };
       }
+      if (challenge.purpose === 'store') {
+        await c.query('update accounts set store_otp_verified=true where id=$1', [user.id]);
+        return {ok: true};
+      }
       const resetToken = randomBytes(32).toString('hex');
+      await c.query('delete from challenges where expires<=now()');
       await c.query(
         `insert into challenges(email,purpose,digest,pending,expires)
          values($1,$2,$3,$4,now()+interval '5 minutes')
@@ -432,7 +446,10 @@ export class Identity {
         [email, resetGrantPurpose, hash(b.resetToken), user.id],
       );
       if (!grant.rowCount) throw invalidGrant();
-      await c.query('update accounts set password=$1 where id=$2', [await encode(next), user.id]);
+      await c.query(
+        'update accounts set password=$1,store_otp_verified=true,password_revision=password_revision+1 where id=$2',
+        [await encode(next), user.id],
+      );
       await c.query('delete from sessions where account=$1', [user.id]);
       await c.query('delete from challenges where email=$1', [email]);
       return { ok: true };
@@ -469,17 +486,6 @@ export class Identity {
     await db.query('delete from sessions where digest=$1', [sessionDigest(req)]);
     return { ok: true };
   }
-  @Patch('auth/me') async update(@Req() req: Request, @Body() b: any) {
-    const user = await this.me(req);
-    return profile(
-      (
-        await db.query('update accounts set name=$1 where id=$2 returning *', [
-          field(b.name, 80),
-          user.id,
-        ])
-      ).rows[0],
-    );
-  }
   @Post('auth/change-password') async change(
     @Req() req: Request,
     @Body() b: any,
@@ -497,10 +503,10 @@ export class Identity {
         );
       if (!(await matches(b.current, row.password)))
         throw new BadRequestException('Mật khẩu hiện tại không đúng.');
-      await c.query('update accounts set password=$1 where id=$2', [
-        await encode(b.password),
-        user.id,
-      ]);
+      await c.query(
+        'update accounts set password=$1,password_revision=password_revision+1 where id=$2',
+        [await encode(b.password), user.id],
+      );
       await c.query('delete from sessions where account=$1', [user.id]);
       await c.query('delete from challenges where email=$1', [user.email]);
       return { ok: true };

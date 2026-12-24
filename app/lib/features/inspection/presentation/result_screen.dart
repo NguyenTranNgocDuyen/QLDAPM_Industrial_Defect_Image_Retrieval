@@ -1,3 +1,4 @@
+import '../../../core/services/session.dart';
 import 'package:flutter/material.dart';
 import '../../../core/theme/app_colors.dart';
 import '../data/damage_api.dart';
@@ -20,7 +21,8 @@ const _reasonLabels = {
       'Có ứng viên nhưng dưới ngưỡng báo ảnh 200 pixel gốc; cần kiểm tra.',
   'phone_not_found': 'Không phát hiện điện thoại; cần chụp lại hoặc kiểm tra.',
   'missing_surface_corners': 'Không xác định được bốn góc đáng tin cậy.',
-  'invalid_surface_geometry': 'Chưa thể nắn phối cảnh ổn định; dùng phần nhìn thấy trên ảnh gốc.',
+  'invalid_surface_geometry':
+      'Chưa thể nắn phối cảnh ổn định; dùng phần nhìn thấy trên ảnh gốc.',
   'processing_error': 'Xử lý thất bại; không đủ dữ liệu để kết luận.',
   'connection_or_processing_error':
       'Không nhận được kết quả hợp lệ. Kiểm tra kết nối và máy chủ rồi thử lại.',
@@ -37,8 +39,7 @@ const _reasonLabels = {
       'Mức sơ bộ chỉ dựa trên diện tích phần nhìn thấy; chưa đủ các số đo của mặt quan sát.',
   'visible_surface_too_small_for_estimate':
       'Vùng điện thoại nhận diện quá nhỏ để ước tính.',
-  'area_width_confirmed_severe':
-      'Diện tích và bề rộng cùng đạt ngưỡng Nặng.',
+  'area_width_confirmed_severe': 'Diện tích và bề rộng cùng đạt ngưỡng Nặng.',
   'area_within_minor_limit':
       'Diện tích ứng viên trong ngưỡng Nhẹ; bề rộng và skeleton không tự nâng mức.',
   'width_requires_area_confirmation':
@@ -186,7 +187,11 @@ class _ResultScreenState extends State<ResultScreen> {
     }
   }
 
-  void _showSaveOptions(BuildContext context, String sideLabel, Map<String, dynamic> result) {
+  void _showSaveOptions(
+    BuildContext context,
+    String sideLabel,
+    Map<String, dynamic> result,
+  ) {
     final assets = (result['assets'] as Map?) ?? const {};
     final scanId = (result['scanId'] ?? '').toString();
     final sourceUrl = assets['source'] as String?;
@@ -194,7 +199,7 @@ class _ResultScreenState extends State<ResultScreen> {
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppColors.darkSurface,
+      backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -206,16 +211,25 @@ class _ResultScreenState extends State<ResultScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 8,
+                ),
                 child: Text(
                   'Lưu ảnh · $sideLabel',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-              const Divider(color: AppColors.darkBorder),
+              const Divider(color: AppColors.line),
               ListTile(
                 key: const ValueKey('save-source-option'),
-                leading: const Icon(Icons.image_outlined, color: AppColors.amberAccent),
+                leading: const Icon(
+                  Icons.image_outlined,
+                  color: AppColors.accent,
+                ),
                 title: const Text('Ảnh nguồn (gốc)'),
                 subtitle: Text(
                   sourceUrl != null
@@ -223,8 +237,8 @@ class _ResultScreenState extends State<ResultScreen> {
                       : 'Không có ảnh nguồn cho bản ghi này',
                   style: TextStyle(
                     color: sourceUrl != null
-                        ? AppColors.textSecondaryDark
-                        : AppColors.textMutedDark,
+                        ? AppColors.secondary
+                        : AppColors.muted,
                   ),
                 ),
                 enabled: sourceUrl != null && !_isSaving,
@@ -240,7 +254,10 @@ class _ResultScreenState extends State<ResultScreen> {
               ),
               ListTile(
                 key: const ValueKey('save-overlay-option'),
-                leading: const Icon(Icons.layers_outlined, color: AppColors.amberAccent),
+                leading: const Icon(
+                  Icons.layers_outlined,
+                  color: AppColors.accent,
+                ),
                 title: const Text('Ảnh có vùng đánh dấu (overlay)'),
                 subtitle: Text(
                   overlayUrl != null
@@ -248,8 +265,8 @@ class _ResultScreenState extends State<ResultScreen> {
                       : 'Không có ảnh đánh dấu (chưa phát hiện hư hại hoặc xử lý thất bại)',
                   style: TextStyle(
                     color: overlayUrl != null
-                        ? AppColors.textSecondaryDark
-                        : AppColors.textMutedDark,
+                        ? AppColors.secondary
+                        : AppColors.muted,
                   ),
                 ),
                 enabled: overlayUrl != null && !_isSaving,
@@ -276,7 +293,7 @@ class _ResultScreenState extends State<ResultScreen> {
     final hasData = single != null || widget.results.isNotEmpty;
 
     return Scaffold(
-      backgroundColor: AppColors.darkCanvas,
+      backgroundColor: AppColors.canvas,
       appBar: AppBar(
         title: Text(widget.deviceName),
         actions: [
@@ -290,9 +307,9 @@ class _ResultScreenState extends State<ResultScreen> {
             tooltip: 'Lịch sử quét',
             icon: const Icon(Icons.history),
             onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const HistoryScreen()),
-              );
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const HistoryScreen()));
             },
           ),
         ],
@@ -313,7 +330,9 @@ class _ResultScreenState extends State<ResultScreen> {
             ),
           if (single != null)
             _surfaceCard(
-              _labelForSurface(single['damage']?['observed_surface'] as String?),
+              _labelForSurface(
+                single['damage']?['observed_surface'] as String?,
+              ),
               single,
               sideKey: 'single',
             )
@@ -340,7 +359,11 @@ class _ResultScreenState extends State<ResultScreen> {
     }
   }
 
-  Widget _surfaceCard(String sideLabel, Map<String, dynamic> result, {required String sideKey}) {
+  Widget _surfaceCard(
+    String sideLabel,
+    Map<String, dynamic> result, {
+    required String sideKey,
+  }) {
     final severity = (result['severity'] as Map?) ?? const {};
     final damage = (result['damage'] as Map?) ?? const {};
     final assets = (result['assets'] as Map?) ?? const {};
@@ -352,9 +375,12 @@ class _ResultScreenState extends State<ResultScreen> {
     final imageEstimate =
         severity['status'] == 'estimated' &&
         severity['estimation_basis'] == 'image_geometry';
-    final partialEstimate = severity['estimation_basis'] == 'observed_area_only';
-    final areaLedRule = severity['classification_rule'] == 'area_led_width_confirmation';
-    final areaWidthRule = areaLedRule || severity['classification_rule'] == 'area_and_width';
+    final partialEstimate =
+        severity['estimation_basis'] == 'observed_area_only';
+    final areaLedRule =
+        severity['classification_rule'] == 'area_led_width_confirmation';
+    final areaWidthRule =
+        areaLedRule || severity['classification_rule'] == 'area_and_width';
     final label = level != null
         ? '$level${partialEstimate
               ? ' · Sơ bộ trên phần nhìn thấy'
@@ -388,7 +414,9 @@ class _ResultScreenState extends State<ResultScreen> {
                 ),
                 OutlinedButton.icon(
                   key: ValueKey('save-image-btn-$sideKey'),
-                  onPressed: _isSaving ? null : () => _showSaveOptions(context, sideLabel, result),
+                  onPressed: _isSaving
+                      ? null
+                      : () => _showSaveOptions(context, sideLabel, result),
                   icon: const Icon(Icons.download_outlined, size: 16),
                   label: const Text('Lưu ảnh'),
                 ),
@@ -397,7 +425,7 @@ class _ResultScreenState extends State<ResultScreen> {
             const SizedBox(height: 8),
             Text(
               'Mức độ hư hại ước tính: $label',
-              style: const TextStyle(color: AppColors.amberAccent),
+              style: const TextStyle(color: AppColors.accent),
             ),
             if (areaWidthRule)
               Padding(
@@ -421,8 +449,9 @@ class _ResultScreenState extends State<ResultScreen> {
                   'Ảnh thiếu phần hoặc hình học chưa đủ tin cậy. Chỉ ước tính theo diện tích vùng nhìn thấy trên ảnh gốc; chưa chấm chiều dài/độ dày và phần không xuất hiện trong ảnh. Đây không phải mức độ của toàn mặt hoặc toàn máy.',
                 ),
               ),
-            if (((severity['limitations'] as List?) ?? const [])
-                .contains('target_automatically_selected'))
+            if (((severity['limitations'] as List?) ?? const []).contains(
+              'target_automatically_selected',
+            ))
               const Text(
                 'Có nhiều điện thoại; đang đánh giá máy được detector chọn. Hãy kiểm tra vùng đánh dấu đúng máy cần xem.',
               ),
@@ -441,6 +470,7 @@ class _ResultScreenState extends State<ResultScreen> {
                     maxScale: 6,
                     child: Image.network(
                       DamageApi.assetUrl(image),
+                      headers: Session.headers(DamageApi.assetUrl(image)),
                       fit: BoxFit.contain,
                       errorBuilder: (_, _, _) => const Center(
                         child: Text('Không tải được ảnh kết quả.'),

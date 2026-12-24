@@ -19,3 +19,14 @@ create table if not exists audit (
 );
 create index if not exists audit_store_id on audit(store,id desc);
 alter table audit add column if not exists reason text;
+
+create table if not exists store_applications (
+ id uuid primary key default gen_random_uuid(), account uuid not null,
+ applicant_name text not null, email text not null, name text not null, contact text not null,
+ status text not null default 'pending' check(status in ('pending','approved','rejected')),
+ created timestamptz not null default now(), reviewed timestamptz, reviewer uuid, reason text,
+ store uuid references stores(id), mail_due timestamptz, mail_sent timestamptz, mail_attempts integer not null default 0
+);
+create unique index if not exists one_pending_application on store_applications(account) where status='pending';
+create index if not exists application_history on store_applications(account,created desc);
+create index if not exists application_delivery on store_applications(mail_due) where mail_due is not null;

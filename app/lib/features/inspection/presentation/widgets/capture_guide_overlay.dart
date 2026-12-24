@@ -17,7 +17,7 @@ class CaptureGuideOverlay extends StatelessWidget {
       child: CustomPaint(
         painter: _GuideOverlayPainter(
           profile: profile,
-          accentColor: isReady ? const Color(0xFFF59E0B) : const Color(0xFF5A6370),
+          accentColor: isReady ? const Color(0xFF34EDCD) : const Color(0xFF5A6370),
         ),
         child: const SizedBox.expand(),
       ),
@@ -38,7 +38,7 @@ class _GuideOverlayPainter extends CustomPainter {
 
     switch (profile) {
       case DeviceProfile.smartphone:
-        targetWidth = size.width * 0.76;
+        targetWidth = (size.width * 0.76).clamp(0.0,size.height * 0.41);
         targetHeight = targetWidth * 2.05;
         break;
       case DeviceProfile.keyboard:
@@ -52,7 +52,7 @@ class _GuideOverlayPainter extends CustomPainter {
     }
 
     final rect = Rect.fromCenter(
-      center: Offset(size.width / 2, size.height * 0.42),
+      center: Offset(size.width / 2, size.height * 0.52),
       width: targetWidth,
       height: targetHeight,
     );

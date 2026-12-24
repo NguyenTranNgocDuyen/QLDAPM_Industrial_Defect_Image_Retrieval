@@ -106,6 +106,11 @@ type PushJob = {
   notice: string;
   expires_at: Date;
   visible: boolean;
+  title: string | null;
+  message: string | null;
+  kind: string;
+  device: string;
+  receipt: string | null;
 };
 
 export async function deliverNextPush(
@@ -116,11 +121,11 @@ export async function deliverNextPush(
   const {
     rows: [job],
   } = await client.query<PushJob>(
-    `select j.event_id,j.registration,j.expires_at,coalesce(n.id,s.id) notice,
+    `select j.event_id,j.registration,j.expires_at,coalesce(n.id,s.id) notice,s.title,s.message,s.receipt,n.kind,t.device,
             coalesce((n.id is not null and ${taskAudience('d.store', 'd.account', 'd.role')}
               and not exists(select 1 from notification_reads r where r.notice=n.id and r.account=d.account))
              or (s.id is not null and s.delivered and s.store=d.store and s.recipient=d.account
-                 and d.role='staff' and s.read_at is null),false) visible
+                 and d.role=s.recipient_role and s.read_at is null),false) visible
      from notification_push_jobs j
      join notification_outbox o on o.id=j.event_id
      left join notification_push_devices d on d.registration=j.registration
@@ -165,13 +170,22 @@ export async function deliverNextPush(
       await finish(false);
       return true;
     }
+    const taskTitles: Record<string,string> = {
+      assigned: 'Bạn được giao việc', rescheduled: 'Lịch kiểm tra đã thay đổi',
+      due_soon: 'Công việc sắp đến hạn', overdue: 'Công việc đã quá hạn',
+      submitted: 'Có bản nộp chờ duyệt', approved: 'Bản nộp đã được duyệt', rework: 'Cần kiểm tra lại',
+    };
+    const body = job.message ?? job.device;
+    const chars = Array.from(body);
     await send({
       fid: device.fid,
-      notification: { title: 'Defect', body: 'Bạn có thông báo mới.' },
+      notification: { title: job.title ?? taskTitles[job.kind] ?? 'Công việc Defect',
+        body: chars.length > 300 ? chars.slice(0,300).join('') + '…' : body },
       data: {
         recipient: device.account,
         store: device.store,
         notice: job.notice,
+        ...(job.receipt ? { receipt: job.receipt } : {}),
       },
       android: {
         priority: 'high',

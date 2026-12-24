@@ -105,8 +105,8 @@ async function call(path, token, data, status, method, origin = base) {
   else assert(r.ok, path + ' returned ' + r.status);
   return r.headers.get('content-type')?.includes('json') ? r.json() : r.text();
 }
-function login(name, password = pass) {
-  return call('auth/login', null, { email: email(name), password }).then(
+function login(name, password = pass, api = call) {
+  return api('auth/login', null, { email: email(name), password }).then(
     (r) => r.token,
   );
 }
@@ -1573,35 +1573,36 @@ test('Defect gateway and three services with isolated Postgres and Redis data', 
   await t.test(
     'password reset invalidates sessions, logout, expiry',
     async () => {
+      // Earlier scenarios nearly exhaust the main gateway's API-wide limit.
       const mail = email('reset');
       await redis.del(env.OTP_REDIS_PREFIX + 'sends:email:' + mail);
-      const { id } = await call('auth/forgot-password', null, { email: mail });
+      const { id } = await intakeApi('auth/forgot-password', null, { email: mail });
       const otp = { email: mail, code: codes[mail], id };
       const next = pass + 'new';
-      await call('auth/reset-password', null, { ...otp, password: next }, 400);
+      await intakeApi('auth/reset-password', null, { ...otp, password: next }, 400);
       const wrongCode = otp.code === '000000' ? '111111' : '000000';
-      await call('auth/verify-reset-otp', null, { ...otp, code: wrongCode }, 400);
-      const { resetToken } = await call('auth/verify-reset-otp', null, otp);
-      await call('auth/verify-reset-otp', null, otp, 400);
-      await call('auth/me', users.reset, null, 200);
+      await intakeApi('auth/verify-reset-otp', null, { ...otp, code: wrongCode }, 400);
+      const { resetToken } = await intakeApi('auth/verify-reset-otp', null, otp);
+      await intakeApi('auth/verify-reset-otp', null, otp, 400);
+      await intakeApi('auth/me', users.reset, null, 200);
       const change = { email: mail, resetToken, password: next };
-      await call('auth/reset-password', null, { ...change, password: 'short' }, 400);
-      await call('auth/reset-password', null, change);
-      await call('auth/reset-password', null, change, 400);
-      await call('auth/me', users.reset, null, 401);
-      const token = await login('reset', pass + 'new');
-      await call('auth/change-password', token, {
-        current: pass + 'new',
+      await intakeApi('auth/reset-password', null, { ...change, password: 'short' }, 400);
+      await intakeApi('auth/reset-password', null, change);
+      await intakeApi('auth/reset-password', null, change, 400);
+      await intakeApi('auth/me', users.reset, null, 401);
+      const token = await login('reset', next, intakeApi);
+      await intakeApi('auth/change-password', token, {
+        current: next,
         password: pass,
       });
-      await call('auth/me', token, null, 401);
-      const last = await login('reset');
-      await call('auth/logout', last, {});
-      await call('auth/me', last, null, 401);
+      await intakeApi('auth/me', token, null, 401);
+      const last = await login('reset', pass, intakeApi);
+      await intakeApi('auth/logout', last, {});
+      await intakeApi('auth/me', last, null, 401);
       await clients.identity.query(
         'update ' + schema + ".sessions set expires=now()-interval '1 minute'",
       );
-      await call('me/store', admin, null, 401);
+      await intakeApi('me/store', admin, null, 401);
     },
   );
 });
